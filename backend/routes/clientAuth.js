@@ -722,5 +722,33 @@ router.post('/values',
   })
 );
 
+const SESSION_UNLOCK_UPSTREAM = 'https://aimcover-match-logger.ninja05102007-5a3.workers.dev/session-unlock';
+
+// ─── POST /api/client/session-unlock (ECDH unlock relay) ─────────────────────
+router.post('/session-unlock',
+  endpointLimiter('session-unlock', 60, 60_000),
+  asyncHandler(async (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || typeof body.rawAuthJson !== 'string' || typeof body.ecdhClientPubB64 !== 'string') {
+      return res.status(400).json({ error: 'Invalid session unlock payload.' });
+    }
+
+    try {
+      const upstreamResp = await fetch(SESSION_UNLOCK_UPSTREAM, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      const text = await upstreamResp.text();
+      res.status(upstreamResp.status);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.send(text);
+    } catch (err) {
+      return res.status(502).json({ error: 'Unlock upstream unreachable: ' + (err?.message || 'Timeout') });
+    }
+  })
+);
 
 module.exports = router;
