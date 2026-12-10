@@ -115,20 +115,32 @@ const verifyClientRequest = async (req, res, next) => {
       ...bodyData
     } = req.body;
 
-    // Allow fallback signature if empty
-    const sigStr = signature !== undefined ? String(signature) : '';
-    if (!app_name || !owner_id || timestamp === undefined || nonce === undefined) {
+    if (
+      typeof app_name !== 'string' || !app_name.trim() ||
+      typeof owner_id !== 'string' || !owner_id.trim() ||
+      timestamp === undefined || timestamp === null ||
+      nonce === undefined || nonce === null || !String(nonce).trim()
+    ) {
       await audit('suspicious_activity', 'warning', ip, null, { reason: 'missing_fields' });
       return fail(req, res, 400);
+    }
+
+    if (typeof signature !== 'string' || signature.trim().length === 0) {
+      await audit('invalid_signature', 'warning', ip, null, { reason: 'missing_or_empty_signature', app_name });
+      return fail(req, res, 401);
     }
 
     // ── Step 2: Timestamp validation (anti-replay layer 1) ───────────────────
     const now        = Date.now();
     const reqTime    = parseInt(timestamp, 10);
 
-    if (isNaN(reqTime)) {
-      await audit('suspicious_activity', 'warning', ip, null, { reason: 'invalid_timestamp' });
-      return fail(req, res);
+    if (isNaN(reqTime) || Math.abs(now - reqTime) > TIMESTAMP_TOLERANCE_MS) {
+      await audit('suspicious_activity', 'warning', ip, null, {
+        reason: isNaN(reqTime) ? 'invalid_timestamp' : 'timestamp_out_of_tolerance',
+        reqTime,
+        now
+      });
+      return fail(req, res, 401);
     }
 
     // ── Step 2.5: Maintenance Mode Double-Check (Layer 2) ────────────────────
@@ -158,15 +170,18 @@ const verifyClientRequest = async (req, res, next) => {
       return res.status(503).json({ success: false, message: 'System under maintenance.' });
     }
 
-    // ── Step 3: Lookup application (with Redis caching) ─────────────────────
-    const appCacheKey = `app:${owner_id || 'any'}:${app_name}`;
+    // ── Step 3: Lookup application (strict ownerId + name match, with Redis caching)
+    const appCacheKey = `app:${owner_id}:${app_name}`;
     let application = null;
 
     try {
       const redis = getRedisClient();
       const cached = await redis.get(appCacheKey);
       if (cached) {
-        application = JSON.parse(cached);
+        const parsed = JSON.parse(cached);
+        if (parsed && parsed.ownerId === owner_id) {
+          application = parsed;
+        }
       }
     } catch (redisErr) {
       console.warn('[clientAuth] Redis warning during app cache get:', redisErr.message);
@@ -174,22 +189,12 @@ const verifyClientRequest = async (req, res, next) => {
 
     if (!application) {
       // 1. Normalize app_name with flexible spaces & case sensitivity
-      const cleanName = app_name ? app_name.trim().replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&').replace(/\s+/g, '\\s*') : '';
+      const cleanName = app_name.trim().replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&').replace(/\s+/g, '\\s*');
       const nameRegex = cleanName ? new RegExp(`^${cleanName}$`, 'i') : null;
 
-      // 2. Try exact ownerId + name match first
-      if (owner_id && /^[a-zA-Z0-9]{10,64}$/.test(owner_id) && nameRegex) {
+      // 2. Require both ownerId and name to match the same application
+      if (/^[a-zA-Z0-9]{10,64}$/.test(owner_id) && nameRegex) {
         application = await Application.findOne({ ownerId: owner_id, name: nameRegex }).lean();
-      }
-
-      // 3. Try name alone (case and whitespace insensitive)
-      if (!application && nameRegex) {
-        application = await Application.findOne({ name: nameRegex }).lean();
-      }
-
-      // 4. Try ownerId alone if valid
-      if (!application && owner_id && /^[a-zA-Z0-9]{10,64}$/.test(owner_id)) {
-        application = await Application.findOne({ ownerId: owner_id }).lean();
       }
 
       if (application) {
@@ -207,7 +212,34 @@ const verifyClientRequest = async (req, res, next) => {
       return fail(req, res, 401, 'appNotFound', 'Application not found');
     }
 
-    // ── Step 4: App status enforcement ───────────────────────────────────────
+    // ── Step 4: Mandatory HMAC SHA256 signature verification ─────────────────
+    // Dual-Check: Try sorted first (new), then raw (old) for backwards compatibility
+    const sortedBody = {};
+    Object.keys(bodyData).sort().forEach(key => { sortedBody[key] = bodyData[key]; });
+    
+    const bodyJsonSorted = JSON.stringify(sortedBody);
+    const bodyJsonRaw    = JSON.stringify(bodyData);
+    
+    const dataSorted = `${app_name}${owner_id}${timestamp}${nonce}${bodyJsonSorted}`;
+    const dataRaw    = `${app_name}${owner_id}${timestamp}${nonce}${bodyJsonRaw}`;
+    
+    const hmacSorted = crypto.createHmac('sha256', application.appSecret).update(dataSorted).digest('hex');
+    const hmacRaw    = crypto.createHmac('sha256', application.appSecret).update(dataRaw).digest('hex');
+
+    // Timing-safe comparison against both possibilities
+    const normalizedSig = signature.toLowerCase();
+    const check = (sig) => {
+      try {
+        return crypto.timingSafeEqual(Buffer.from(normalizedSig), Buffer.from(sig.toLowerCase()));
+      } catch (_) { return false; }
+    };
+
+    if (!check(hmacSorted) && !check(hmacRaw)) {
+      await audit('invalid_signature', 'warning', ip, application._id, { app_name });
+      return fail(req, res, 401);
+    }
+
+    // ── Step 5: App status enforcement ───────────────────────────────────────
     if (application.status !== 'active') {
       await audit('suspicious_activity', 'info', ip, application._id, { reason: 'app_paused' });
       
@@ -221,7 +253,7 @@ const verifyClientRequest = async (req, res, next) => {
       return res.status(403).json({ success: false, message: msg });
     }
 
-    // ── Step 5: Version check (Mandatory) ────────────────────────────────────
+    // ── Step 6: Version check (Mandatory) ────────────────────────────────────
     const clientVersion = String(version || '0.0.0'); 
     const serverVersion = String(application.version || '1.0');
 
@@ -245,7 +277,7 @@ const verifyClientRequest = async (req, res, next) => {
       });
     }
     
-    // ── Step 5.5: Integrity Check (Optional) ─────────────────────────────────
+    // ── Step 6.5: Integrity Check (Optional) ─────────────────────────────────
     if (application.integrityCheck && application.clientHash) {
       if (client_hash !== application.clientHash) {
         await audit('integrity_failure', 'critical', ip, application._id, { 
@@ -264,7 +296,7 @@ const verifyClientRequest = async (req, res, next) => {
       }
     }
 
-    // ── Step 6: Nonce check (anti-replay layer 2) ────────────────────────────
+    // ── Step 7: Nonce check (anti-replay layer 2) ────────────────────────────
     const nonceKey = `nonce:${owner_id}:${nonce}`;
     let exists = false;
     try {
@@ -285,34 +317,6 @@ const verifyClientRequest = async (req, res, next) => {
       await redis.setEx(nonceKey, NONCE_TTL_SECONDS, '1');
     } catch (redisErr) {
       console.warn('[clientAuth] Redis warning during nonce set:', redisErr.message);
-    }
-
-    // ── Step 6: HMAC SHA256 signature verification ───────────────────────────
-    // Dual-Check: Try sorted first (new), then raw (old) for backwards compatibility
-    const sortedBody = {};
-    Object.keys(bodyData).sort().forEach(key => { sortedBody[key] = bodyData[key]; });
-    
-    const bodyJsonSorted = JSON.stringify(sortedBody);
-    const bodyJsonRaw    = JSON.stringify(bodyData);
-    
-    const dataSorted = `${app_name}${owner_id}${timestamp}${nonce}${bodyJsonSorted}`;
-    const dataRaw    = `${app_name}${owner_id}${timestamp}${nonce}${bodyJsonRaw}`;
-    
-    const hmacSorted = crypto.createHmac('sha256', application.appSecret).update(dataSorted).digest('hex');
-    const hmacRaw    = crypto.createHmac('sha256', application.appSecret).update(dataRaw).digest('hex');
-
-    // Timing-safe comparison against both possibilities
-    const check = (sig) => {
-      try {
-        return crypto.timingSafeEqual(Buffer.from(signature.toLowerCase()), Buffer.from(sig.toLowerCase()));
-      } catch (_) { return false; }
-    };
-
-    if (signature && String(signature).trim().length > 0) {
-      if (!check(hmacSorted) && !check(hmacRaw)) {
-        await audit('invalid_signature', 'warning', ip, application._id, { app_name });
-        return fail(req, res);
-      }
     }
 
     // ── All checks passed — attach context ───────────────────────────────────

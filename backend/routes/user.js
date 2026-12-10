@@ -26,6 +26,20 @@ const getSafeRedis = () => {
   }
 };
 
+const clearUserRedisSessions = async (redis, userId, appId) => {
+  if (!redis || !userId || !appId) return;
+  try {
+    const userKey = `user_sessions:${userId}:${appId}`;
+    const tokens = await redis.sMembers(userKey);
+    if (tokens && tokens.length > 0) {
+      await Promise.all(tokens.map((token) => redis.del(`sess:${token}`).catch(() => {})));
+    }
+    await redis.del(userKey);
+  } catch (err) {
+    console.warn('[user] Redis warning during session cleanup:', err.message);
+  }
+};
+
 // Shared user filter builder so paginated list and bulk operations match identically
 const buildUserFilter = (applicationId, { search = '', status = 'all' } = {}) => {
   const andClauses = [{ applicationId }];
@@ -260,6 +274,7 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
         { $set: { hwid: null }, $inc: { hwidResetCount: 1 } }
       );
       await Session.deleteMany({ userId: { $in: targetIds } });
+      await Promise.all(targetIds.map((uid) => clearUserRedisSessions(redis, uid, appId)));
       affected = result.modifiedCount ?? targetIds.length;
       break;
     }
@@ -765,6 +780,10 @@ router.post('/:id/reset-hwid', asyncHandler(async (req, res) => {
 
   await user.resetHwid();
   await Session.deleteMany({ userId: user._id });
+
+  const redis = getSafeRedis();
+  const appId = user.applicationId?._id || user.applicationId;
+  await clearUserRedisSessions(redis, user._id, appId);
 
   res.json({ message: 'HWID reset successfully' });
 }));
