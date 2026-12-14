@@ -184,7 +184,7 @@ export default function Licenses() {
       setConfirmModal({
         show: true,
         title: 'Bulk Delete Keys?',
-        message: `Are you sure you want to permanently delete all ${selectedLicenseIds.length} selected license keys? This is irreversible!`,
+        message: `Are you sure you want to permanently delete all ${selectedLicenseIds.length} selected license keys? The users created by these keys will also be deleted. This is irreversible!`,
         type: 'danger',
         confirmText: 'Delete Selected',
         onConfirm: execute
@@ -193,7 +193,7 @@ export default function Licenses() {
       setConfirmModal({
         show: true,
         title: 'Bulk Ban/Revoke Keys?',
-        message: `Are you sure you want to revoke all ${selectedLicenseIds.length} selected license keys?`,
+        message: `Are you sure you want to revoke all ${selectedLicenseIds.length} selected license keys? The users created by these keys will also be banned.`,
         type: 'warning',
         confirmText: 'Revoke Selected',
         onConfirm: execute
@@ -218,7 +218,7 @@ export default function Licenses() {
     setConfirmModal({
       show: true,
       title: 'DELETE ALL LICENSES?',
-      message: `DANGER: Are you sure you want to delete ALL licenses for "${selectedApp.name}"? This will permanently delete all keys. This cannot be undone!`,
+      message: `DANGER: Are you sure you want to delete ALL licenses for "${selectedApp.name}"? This will permanently delete all keys AND all users created by them. This cannot be undone!`,
       type: 'danger',
       confirmText: 'DELETE ALL',
       onConfirm: async () => {
@@ -302,7 +302,7 @@ export default function Licenses() {
     setConfirmModal({
       show: true,
       title: 'Revoke License?',
-      message: 'Are you sure you want to revoke this license? The user will lose access immediately.',
+      message: 'Are you sure you want to revoke this license? The user created by this key will also be banned and lose access immediately.',
       type: 'warning',
       confirmText: 'Revoke Now',
       onConfirm: async () => {
@@ -335,7 +335,7 @@ export default function Licenses() {
     setConfirmModal({
       show: true,
       title: 'Delete License?',
-      message: 'Are you sure you want to delete this license key? This action cannot be undone.',
+      message: 'Are you sure you want to delete this license key? The user created by this key will also be deleted. This action cannot be undone.',
       type: 'danger',
       confirmText: 'Delete Key',
       onConfirm: async () => {
@@ -753,7 +753,7 @@ export default function Licenses() {
               <div className="flex items-start gap-2 px-4 py-3 bg-red-500/10 border border-red-500/20 rounded-xl">
                 <span className="text-yellow-400 text-sm flex-shrink-0">⚠️</span>
                 <p className="text-xs text-red-300 leading-relaxed">
-                  Ban this license. It can never be used again, even after PC reset.
+                  Ban this license and the user created by it. It can never be used again, even after PC reset.
                 </p>
               </div>
               <div className="flex gap-3 pt-1">
