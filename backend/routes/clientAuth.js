@@ -78,25 +78,27 @@ const createSession = async (userId, appId, hwid, ip, enforceSingleSession = tru
     lastHeartbeat: Date.now().toString()
   };
 
-  // Store in Redis with 24h expiry
+  // Store in Redis with 24h expiry (parallelized to minimize Redis RTT)
   const key = `sess:${token}`;
-  await redis.hSet(key, sessionData);
-  await redis.expire(key, 24 * 60 * 60);
-
   const userKey = `user_sessions:${userId}:${appId}`;
   if (enforceSingleSession) {
-    // Invalidate all previous sessions
     const tokens = await redis.sMembers(userKey);
-    if (tokens && tokens.length > 0) {
-      for (const t of tokens) {
-        await redis.del(`sess:${t}`);
-      }
-    }
-    await redis.del(userKey);
+    const ops = [
+      ...(tokens && tokens.length > 0 ? tokens.map(t => redis.del(`sess:${t}`)) : []),
+      redis.del(userKey),
+      redis.hSet(key, sessionData).then(() => redis.expire(key, 24 * 60 * 60)),
+    ];
+    await Promise.all(ops);
+    await Promise.all([
+      redis.sAdd(userKey, token),
+      redis.expire(userKey, 24 * 60 * 60)
+    ]);
+  } else {
+    await Promise.all([
+      redis.hSet(key, sessionData).then(() => redis.expire(key, 24 * 60 * 60)),
+      redis.sAdd(userKey, token).then(() => redis.expire(userKey, 24 * 60 * 60)),
+    ]);
   }
-  
-  await redis.sAdd(userKey, token);
-  await redis.expire(userKey, 24 * 60 * 60);
 
   return token;
 };
@@ -224,27 +226,30 @@ router.post('/register',
       throw createErr;
     }
 
-    // Link license to user
-    await License.findByIdAndUpdate(license._id, { usedBy: user._id, expiryDate });
-
     const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
-    const sessionToken = await createSession(user._id, req.application._id, hwid, ip, enforceSingleSession);
+    const [, sessionToken] = await Promise.all([
+      License.findByIdAndUpdate(license._id, { usedBy: user._id, expiryDate }),
+      createSession(user._id, req.application._id, hwid, ip, enforceSingleSession)
+    ]);
 
-    await AuditLog.create({
+    AuditLog.create({
       applicationId: req.application._id,
       userId: user._id,
       action: 'register',
       ip,
       severity: 'info',
       details: { username: cleanUsername }
-    });
+    }).catch(() => {});
 
     // Discord webhook — new registration
     sendDiscordWebhook(req.application.discordWebhook,
       registerEmbed(cleanUsername, ip, hwid, req.application.name, cleanKey));
 
-    const redis = getRedisClient();
-    const activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;
+    let activeSessions = 1;
+    if (!enforceSingleSession) {
+      const redis = getRedisClient();
+      activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;
+    }
     res.status(201).sendSigned({
       success: true,
       message: 'Registration successful',
@@ -319,40 +324,42 @@ router.post('/login',
       return fail(req, res, 403, 'noSubscription', 'Account has expired');
     }
 
-    // Check if user's license is blacklisted
-    const activeLicense = await License.findOne({
-      usedBy: user._id,
-      applicationId: req.application._id,
-      blacklisted: true
-    });
+    // Verify license blacklist and bcrypt password in parallel (preserves exact rejection order)
+    const [activeLicense, isMatch] = await Promise.all([
+      License.findOne({
+        usedBy: user._id,
+        applicationId: req.application._id,
+        blacklisted: true
+      }),
+      user.comparePassword(password)
+    ]);
+
     if (activeLicense) {
-      await AuditLog.create({
+      AuditLog.create({
         applicationId: req.application._id,
         userId: user._id,
         action: 'login_failed',
         ip,
         severity: 'critical',
         details: { reason: 'blacklisted_license' }
-      });
+      }).catch(() => {});
       const msg = user.banMessage
         ? user.banMessage
         : 'Your license has been permanently revoked.';
       return fail(req, res, 403, 'userBanned', msg);
     }
 
-    // Verify password
-    const isMatch = await user.comparePassword(password);
     if (!isMatch) {
       user.failedLoginCount = (user.failedLoginCount || 0) + 1;
       await user.save();
-      await AuditLog.create({
+      AuditLog.create({
         applicationId: req.application._id,
         userId: user._id,
         action: 'login_failed',
         ip,
         severity: 'warning',
         details: { reason: 'wrong_password', failCount: user.failedLoginCount }
-      });
+      }).catch(() => {});
       // Discord webhook — failed login
       sendDiscordWebhook(req.application.discordWebhook,
         loginFailedEmbed(username, ip, req.application.name, 'Wrong password'));
@@ -361,14 +368,14 @@ router.post('/login',
 
     // HWID check (strict) - Only check if Global App Lock AND User Affected are both enabled
     if (req.application.hwidLock && user.hwidAffected && user.hwid && user.hwid !== hwid) {
-      await AuditLog.create({
+      AuditLog.create({
         applicationId: req.application._id,
         userId: user._id,
         action: 'hwid_mismatch',
         ip,
         severity: 'critical',
         details: { expected: user.hwid, received: hwid }
-      });
+      }).catch(() => {});
       // Discord webhook — HWID mismatch
       sendDiscordWebhook(req.application.discordWebhook,
         hwidMismatchEmbed(username, ip, req.application.name));
@@ -384,28 +391,32 @@ router.post('/login',
     user.lastLogin = new Date();
     user.lastIp = ip;
     user.failedLoginCount = 0;
-    await user.save();
-
-    // Anomaly detection
-    await checkAnomaly(user, req.application._id, ip);
 
     const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
-    const sessionToken = await createSession(user._id, req.application._id, hwid, ip, enforceSingleSession);
+    const [sessionToken] = await Promise.all([
+      createSession(user._id, req.application._id, hwid, ip, enforceSingleSession),
+      user.save()
+    ]);
 
-    await AuditLog.create({
+    // Non-blocking audit/anomaly/Discord telemetry so client login responds immediately
+    checkAnomaly(user, req.application._id, ip).catch(() => {});
+    AuditLog.create({
       applicationId: req.application._id,
       userId: user._id,
       action: 'login_success',
       ip,
       severity: 'info'
-    });
+    }).catch(() => {});
 
     // Discord webhook — successful login
     sendDiscordWebhook(req.application.discordWebhook,
       loginEmbed(username, ip, hwid, req.application.name, user.expiryDate));
 
-    const redis = getRedisClient();
-    const activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;
+    let activeSessions = 1;
+    if (!enforceSingleSession) {
+      const redis = getRedisClient();
+      activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;
+    }
     res.sendSigned({
       success: true,
       message: 'Login successful',
@@ -484,16 +495,21 @@ router.post('/license',
       user.trackIp(ip);
       user.lastLogin = new Date();
       user.lastIp = ip;
-      await user.save();
 
       const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
-      const sessionToken = await createSession(user._id, req.application._id, hwid, ip, enforceSingleSession);
+      const [sessionToken] = await Promise.all([
+        createSession(user._id, req.application._id, hwid, ip, enforceSingleSession),
+        user.save()
+      ]);
 
       sendDiscordWebhook(req.application.discordWebhook,
         loginEmbed(user.username, ip, hwid, req.application.name, user.expiryDate));
 
-      const redis = getRedisClient();
-      const activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;
+      let activeSessions = 1;
+      if (!enforceSingleSession) {
+        const redis = getRedisClient();
+        activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;
+      }
       return res.sendSigned({
         success: true,
         message: 'Login successful',
@@ -544,16 +560,20 @@ router.post('/license',
       hwidHistory: [{ hwid, seenAt: new Date() }]
     });
 
-    await License.findByIdAndUpdate(license._id, { usedBy: user._id, expiryDate });
-
     const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
-    const sessionToken = await createSession(user._id, req.application._id, hwid, ip, enforceSingleSession);
+    const [, sessionToken] = await Promise.all([
+      License.findByIdAndUpdate(license._id, { usedBy: user._id, expiryDate }),
+      createSession(user._id, req.application._id, hwid, ip, enforceSingleSession)
+    ]);
 
     sendDiscordWebhook(req.application.discordWebhook,
       registerEmbed(autoUsername, ip, hwid, req.application.name, key));
 
-    const redis = getRedisClient();
-    const activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;
+    let activeSessions = 1;
+    if (!enforceSingleSession) {
+      const redis = getRedisClient();
+      activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;
+    }
     return res.status(201).sendSigned({
       success: true,
       message: 'License activated',

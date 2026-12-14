@@ -52,7 +52,7 @@ appUserSchema.index({ applicationId: 1, banned: 1 });
 appUserSchema.pre('save', async function(next) {
   if (!this.isModified('password')) return next();
   try {
-    const rounds = parseInt(process.env.BCRYPT_ROUNDS) || 12;
+    const rounds = parseInt(process.env.BCRYPT_ROUNDS) || 10;
     this.password = await bcrypt.hash(this.password, rounds);
     next();
   } catch (error) { next(error); }

@@ -143,26 +143,43 @@ const verifyClientRequest = async (req, res, next) => {
       return fail(req, res, 401);
     }
 
-    // ── Step 2.5: Maintenance Mode Double-Check (Layer 2) ────────────────────
+    // ── Step 2.5 + 3 + 7 pre-fetch in parallel (1 Redis roundtrip instead of 3) ─
+    const appCacheKey = `app:${owner_id}:${app_name}`;
+    const nonceKey = `nonce:${owner_id}:${nonce}`;
     let isMaintenance = false;
+    let application = null;
+    let nonceExists = false;
+
+    let maintCached = null;
+    let appCachedRaw = null;
+    let redisAvailable = false;
     try {
       const redis = getRedisClient();
-      const maintCached = await redis.get('config:maintenance_mode');
-      if (maintCached !== null) {
-        isMaintenance = maintCached === 'true';
-      } else {
-        const Config = require('../models/Config');
-        isMaintenance = await Config.get('MAINTENANCE_MODE', false);
-      }
+      const [mVal, aVal, nVal] = await Promise.all([
+        redis.get('config:maintenance_mode'),
+        redis.get(appCacheKey),
+        redis.exists(nonceKey)
+      ]);
+      maintCached = mVal;
+      appCachedRaw = aVal;
+      nonceExists = Boolean(nVal);
+      redisAvailable = true;
     } catch (redisErr) {
-      console.warn('[clientAuth] Redis warning during maintenance check:', redisErr.message);
+      console.warn('[clientAuth] Redis warning during pre-fetch:', redisErr.message);
+    }
+
+    if (maintCached !== null) {
+      isMaintenance = maintCached === 'true';
+    } else {
       try {
         const Config = require('../models/Config');
         isMaintenance = await Config.get('MAINTENANCE_MODE', false);
       } catch (dbErr) {
-        console.error('[clientAuth] MongoDB error during maintenance check:', dbErr.message);
-        // Fail closed on critical db + redis failure for safety
-        isMaintenance = true;
+        if (!redisAvailable) {
+          console.error('[clientAuth] MongoDB error during maintenance check:', dbErr.message);
+          // Fail closed on critical db + redis failure for safety
+          isMaintenance = true;
+        }
       }
     }
 
@@ -170,21 +187,13 @@ const verifyClientRequest = async (req, res, next) => {
       return res.status(503).json({ success: false, message: 'System under maintenance.' });
     }
 
-    // ── Step 3: Lookup application (strict ownerId + name match, with Redis caching)
-    const appCacheKey = `app:${owner_id}:${app_name}`;
-    let application = null;
-
-    try {
-      const redis = getRedisClient();
-      const cached = await redis.get(appCacheKey);
-      if (cached) {
-        const parsed = JSON.parse(cached);
+    if (appCachedRaw) {
+      try {
+        const parsed = JSON.parse(appCachedRaw);
         if (parsed && parsed.ownerId === owner_id) {
           application = parsed;
         }
-      }
-    } catch (redisErr) {
-      console.warn('[clientAuth] Redis warning during app cache get:', redisErr.message);
+      } catch { }
     }
 
     if (!application) {
@@ -297,16 +306,7 @@ const verifyClientRequest = async (req, res, next) => {
     }
 
     // ── Step 7: Nonce check (anti-replay layer 2) ────────────────────────────
-    const nonceKey = `nonce:${owner_id}:${nonce}`;
-    let exists = false;
-    try {
-      const redis = getRedisClient();
-      exists = await redis.exists(nonceKey);
-    } catch (redisErr) {
-      console.warn('[clientAuth] Redis warning during nonce check:', redisErr.message);
-    }
-
-    if (exists) {
+    if (nonceExists) {
       await audit('replay_attack', 'critical', ip, application._id, { nonce, timestamp });
       return fail(req, res);
     }
