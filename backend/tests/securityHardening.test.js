@@ -532,6 +532,30 @@ test('Signed responses bind app_name & owner_id and verify via HMAC + RSA; /init
   assert.equal(licUsedData.app_name, appA.name);
   assert.equal(licUsedData.owner_id, appA.ownerId);
   assert.ok(licUsedData.sessionToken);
+  // 7) 1-char username & 1-char password registration + subsequent login
+  const shortKey = 'SHORT-KEY-1111-2222';
+  store.licenses.push({
+    _id: oid(), key: shortKey, applicationId: appA._id, expiryUnit: 'days', expiryDuration: 30, used: false, revoked: false, blacklisted: false
+  });
+  const shortRegNonce = crypto.randomBytes(16).toString('hex');
+  const shortRegRes = await postJson('/api/client/register', signClientPayload(appA, {
+    username: '1',
+    password: '1',
+    license_key: shortKey,
+    hwid: 'HWID-SHORT-1',
+  }, { nonce: shortRegNonce }));
+  assert.equal(shortRegRes.status, 201, JSON.stringify(shortRegRes.json));
+  const shortRegData = verifySignedResponse(shortRegRes.json, appA.appSecret, shortRegNonce);
+  assert.equal(shortRegData.username, '1');
+
+  const shortLoginNonce = crypto.randomBytes(16).toString('hex');
+  const shortLoginRes = await postJson('/api/client/login', signClientPayload(appA, {
+    username: '1',
+    password: '1',
+    hwid: 'HWID-SHORT-1',
+  }, { nonce: shortLoginNonce }));
+  assert.equal(shortLoginRes.status, 200, JSON.stringify(shortLoginRes.json));
+  verifySignedResponse(shortLoginRes.json, appA.appSecret, shortLoginNonce);
 });
 
 // ─── Test 2: Empty, missing, or invalid signature is rejected with 401 ───────

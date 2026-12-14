@@ -155,20 +155,20 @@ router.post('/register',
     const { username, password, license_key, hwid } = req.clientBody;
     const ip = req.clientIp;
 
-    if (!username || !password || !license_key || !hwid) {
+    const cleanUsername = typeof username === 'string' ? username.trim() : '';
+    const cleanKey = typeof license_key === 'string' ? license_key.trim() : '';
+
+    if (!cleanUsername || typeof password !== 'string' || password.length === 0 || !cleanKey || !hwid) {
       return fail(req, res, 400, 'invalidCreds', 'Missing required fields');
     }
-    if (typeof username !== 'string' || username.length > 50 || username.length < 3) {
+    if (cleanUsername.length > 50) {
       return fail(req, res, 400, 'invalidUsername', 'Invalid username');
-    }
-    if (typeof password !== 'string' || password.length < 6) {
-      return fail(req, res, 400, 'invalidPassword', 'Password too short');
     }
 
     // Atomic license validation — prevents double-use race condition
     const license = await License.findOneAndUpdate(
       {
-        key: license_key,
+        key: cleanKey,
         applicationId: req.application._id,
         used: false,
         revoked: false,
@@ -184,13 +184,13 @@ router.post('/register',
         action: 'register',
         ip,
         severity: 'warning',
-        details: { username, reason: 'invalid_or_used_license' }
+        details: { username: cleanUsername, reason: 'invalid_or_used_license' }
       });
       return fail(req, res, 400, 'licenseUsed', 'Invalid or already used license key');
     }
 
     // Check username uniqueness
-    const existing = await AppUser.findOne({ username, applicationId: req.application._id });
+    const existing = await AppUser.findOne({ username: cleanUsername, applicationId: req.application._id });
     if (existing) {
       // Rollback license usage
       await License.findByIdAndUpdate(license._id, { used: false, usedAt: null });
@@ -202,18 +202,27 @@ router.post('/register',
       ? License.calcExpiry(license.expiryUnit, license.expiryDuration)
       : null;
 
-    // Create user
-    const user = await AppUser.create({
-      username,
-      password,
-      applicationId: req.application._id,
-      hwid,
-      expiryDate,
-      lastLogin: new Date(),
-      lastIp: ip,
-      ipHistory: [{ ip, seenAt: new Date() }],
-      hwidHistory: [{ hwid, seenAt: new Date() }]
-    });
+    // Create user (rollback license if creation fails)
+    let user;
+    try {
+      user = await AppUser.create({
+        username: cleanUsername,
+        password,
+        applicationId: req.application._id,
+        hwid,
+        expiryDate,
+        lastLogin: new Date(),
+        lastIp: ip,
+        ipHistory: [{ ip, seenAt: new Date() }],
+        hwidHistory: [{ hwid, seenAt: new Date() }]
+      });
+    } catch (createErr) {
+      await License.findByIdAndUpdate(license._id, { used: false, usedAt: null }).catch(() => {});
+      if (createErr && createErr.code === 11000) {
+        return fail(req, res, 400, 'usernameTaken', 'Username already taken');
+      }
+      throw createErr;
+    }
 
     // Link license to user
     await License.findByIdAndUpdate(license._id, { usedBy: user._id, expiryDate });
@@ -227,12 +236,12 @@ router.post('/register',
       action: 'register',
       ip,
       severity: 'info',
-      details: { username }
+      details: { username: cleanUsername }
     });
 
     // Discord webhook — new registration
     sendDiscordWebhook(req.application.discordWebhook,
-      registerEmbed(username, ip, hwid, req.application.name, license_key));
+      registerEmbed(cleanUsername, ip, hwid, req.application.name, cleanKey));
 
     const redis = getRedisClient();
     const activeSessions = (await getActiveSessions(redis, user._id, req.application._id)).length;

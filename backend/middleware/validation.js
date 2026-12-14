@@ -105,8 +105,8 @@ const schemas = {
   clientRegister: Joi.object({
     app_name: Joi.string().required(),
     owner_id: Joi.string().required(),
-    username: Joi.string().required(),
-    password: Joi.string().min(6).required(),
+    username: Joi.string().trim().min(1).max(50).required(),
+    password: Joi.string().min(1).required(),
     license_key: Joi.string().required(),
     hwid: Joi.string().required(),
     timestamp: Joi.number().required(),
