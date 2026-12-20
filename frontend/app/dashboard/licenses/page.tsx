@@ -4,10 +4,18 @@ import { useEffect, useRef, useState } from 'react'
 import api from '@/lib/api'
 import { useAppStore } from '@/lib/store'
 import toast from 'react-hot-toast'
-import { PlusIcon, XMarkIcon, EllipsisVerticalIcon, DocumentDuplicateIcon } from '@heroicons/react/24/outline'
+import {
+  PlusIcon,
+  XMarkIcon,
+  EllipsisVerticalIcon,
+  DocumentDuplicateIcon,
+  MagnifyingGlassIcon,
+  CheckIcon,
+  ClockIcon,
+} from '@heroicons/react/24/outline'
 
 // ── 3-dot dropdown per license row ───────────────────────────────────────────
-function LicenseMenu({ license, onEdit, onPause, onRevoke, onBlacklist, onDelete, onCopy }: any) {
+function LicenseMenu({ license, onEdit, onPause, onResetHwid, onForceClose, onRevoke, onBlacklist, onDelete, onCopy }: any) {
   const [open, setOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ top: number; right: number; openUp: boolean }>({
     top: 0,
@@ -35,7 +43,7 @@ function LicenseMenu({ license, onEdit, onPause, onRevoke, onBlacklist, onDelete
   const toggleMenu = () => {
     if (!open && ref.current) {
       const rect = ref.current.getBoundingClientRect()
-      const menuHeight = 280
+      const menuHeight = 340
       const openUp = rect.bottom + menuHeight > window.innerHeight && rect.top > menuHeight
       setMenuPos({
         top: openUp ? rect.top - 4 : rect.bottom + 4,
@@ -76,6 +84,16 @@ function LicenseMenu({ license, onEdit, onPause, onRevoke, onBlacklist, onDelete
           <button onClick={() => { setOpen(false); onPause(license) }} className="w-full text-left px-4 py-2.5 text-sm text-yellow-400 hover:bg-yellow-500/10 transition-colors flex items-center gap-2">
             <span>{license.paused ? '▶️' : '⏸️'}</span> {license.paused ? 'Unpause' : 'Pause'}
           </button>
+          {license.usedBy && (
+            <>
+              <button onClick={() => { setOpen(false); onResetHwid(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-sky-400 hover:bg-sky-500/10 transition-colors flex items-center gap-2">
+                <span>🔄</span> Reset HWID
+              </button>
+              <button onClick={() => { setOpen(false); onForceClose(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-rose-400 hover:bg-rose-500/10 transition-colors flex items-center gap-2">
+                <span>💥</span> Crash it
+              </button>
+            </>
+          )}
           {!license.revoked ? (
             <button onClick={() => { setOpen(false); onRevoke(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-orange-400 hover:bg-orange-500/10 transition-colors flex items-center gap-2">
               <span>🚫</span> Ban
@@ -134,20 +152,30 @@ export default function Licenses() {
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [totalLicenses, setTotalLicenses] = useState(0)
-  const limit = 20
+  const [limit, setLimit] = useState(20)
+  const [searchTerm, setSearchTerm] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'available' | 'used' | 'paused' | 'revoked' | 'blacklisted'>('all')
 
   // Generate modal
   const [showGenerateModal, setShowGenerateModal] = useState(false)
+  const [generating, setGenerating] = useState(false)
+  const [generatedKeysModal, setGeneratedKeysModal] = useState<string[]>([])
   const [form, setForm] = useState({
-    count: 1, mask: '', uppercase: true,
-    subscriptionLevel: 1, note: '',
-    expiryUnit: 'days', expiryDuration: 30
+    count: '1', mask: '',
+    subscriptionLevel: 1, note: '', discord: '',
+    expiryUnit: 'days', expiryDuration: '30'
   })
+
+  // Extend time modal
+  const [showExtendModal, setShowExtendModal] = useState(false)
+  const [extendDays, setExtendDays] = useState('7')
+  const [extendHours, setExtendHours] = useState('0')
+  const [extendMakeLifetime, setExtendMakeLifetime] = useState(false)
 
   // Edit modal
   const [showEditModal, setShowEditModal] = useState(false)
   const [editTarget, setEditTarget] = useState<any>(null)
-  const [editData, setEditData] = useState({ note: '', subscriptionLevel: 1, expiryUnit: 'days', expiryDuration: 30 })
+  const [editData, setEditData] = useState({ note: '', discord: '', subscriptionLevel: 1, expiryUnit: 'days', expiryDuration: '30' })
 
   // Blacklist modal
   const [showBlacklistModal, setShowBlacklistModal] = useState(false)
@@ -165,23 +193,39 @@ export default function Licenses() {
   })
 
   const [selectedLicenseIds, setSelectedLicenseIds] = useState<string[]>([])
+  const [selectAllMatching, setSelectAllMatching] = useState(false)
+  const effectiveSelectedCount = selectAllMatching ? totalLicenses : selectedLicenseIds.length
 
-  useEffect(() => { 
-    if (selectedApp?._id) {
-      setCurrentPage(1)
-      loadLicenses(1) 
-    } 
+  useEffect(() => {
+    setSelectedLicenseIds([])
+    setSelectAllMatching(false)
   }, [selectedApp?._id])
 
-  const loadLicenses = async (page = currentPage) => {
+  useEffect(() => {
+    if (selectedApp?._id) {
+      setCurrentPage(1)
+      setSelectAllMatching(false)
+      loadLicenses(1, searchTerm, statusFilter, limit)
+    }
+  }, [selectedApp?._id, searchTerm, statusFilter, limit])
+
+  const loadLicenses = async (
+    page = currentPage,
+    search = searchTerm,
+    status = statusFilter,
+    pageLimit = limit
+  ) => {
     if (!selectedApp?._id) return
     setLoading(true)
     try {
-      const res = await api.get(`/licenses/application/${selectedApp._id}?page=${page}&limit=${limit}`)
-      setLicenses(res.data.licenses)
-      setTotalPages(res.data.pagination.pages)
-      setTotalLicenses(res.data.pagination.total)
-      setSelectedLicenseIds([]) // reset selections
+      const res = await api.get(
+        `/licenses/application/${selectedApp._id}?page=${page}&limit=${pageLimit}&search=${encodeURIComponent(search)}&status=${status}`
+      )
+      setLicenses(res.data.licenses || [])
+      setTotalPages(res.data.pagination?.pages || 1)
+      setTotalLicenses(res.data.pagination?.total || 0)
+      setSelectedLicenseIds([])
+      setSelectAllMatching(false)
     } catch { toast.error('Failed to load licenses') }
     finally { setLoading(false) }
   }
@@ -189,22 +233,30 @@ export default function Licenses() {
   const handlePageChange = (newPage: number) => {
     if (newPage < 1 || newPage > totalPages) return
     setCurrentPage(newPage)
-    loadLicenses(newPage)
+    loadLicenses(newPage, searchTerm, statusFilter, limit)
   }
 
-  const handleBulkAction = async (action: 'revoke' | 'unrevoke' | 'pause' | 'unpause' | 'delete') => {
-    if (selectedLicenseIds.length === 0) return toast.error('No licenses selected')
+  const handleBulkAction = async (
+    action: 'revoke' | 'unrevoke' | 'pause' | 'unpause' | 'delete' | 'reset-hwid' | 'force-close' | 'extend-time',
+    payload: any = {}
+  ) => {
+    if (effectiveSelectedCount === 0) return toast.error('No licenses selected')
 
     const execute = async () => {
       try {
         await api.post('/licenses/bulk-action', {
-          licenseIds: selectedLicenseIds,
+          licenseIds: selectAllMatching ? [] : selectedLicenseIds,
+          selectAllMatching,
+          search: searchTerm,
+          status: statusFilter,
           action,
+          payload,
           applicationId: selectedApp._id
         })
-        toast.success(`Bulk action '${action}' successfully completed on ${selectedLicenseIds.length} license(s).`)
+        toast.success(`Bulk action '${action}' completed on ${effectiveSelectedCount} license(s).`)
         setSelectedLicenseIds([])
-        loadLicenses()
+        setSelectAllMatching(false)
+        loadLicenses(currentPage, searchTerm, statusFilter, limit)
       } catch (e: any) {
         toast.error(e.response?.data?.error || 'Bulk action failed')
       }
@@ -215,7 +267,7 @@ export default function Licenses() {
       setConfirmModal({
         show: true,
         title: 'Bulk Delete Keys?',
-        message: `Are you sure you want to permanently delete all ${selectedLicenseIds.length} selected license keys? The users created by these keys will also be deleted. This is irreversible!`,
+        message: `Are you sure you want to permanently delete all ${effectiveSelectedCount} selected license keys? The users created by these keys will also be deleted. This is irreversible!`,
         type: 'danger',
         confirmText: 'Delete Selected',
         onConfirm: execute
@@ -224,9 +276,27 @@ export default function Licenses() {
       setConfirmModal({
         show: true,
         title: 'Bulk Ban/Revoke Keys?',
-        message: `Are you sure you want to revoke all ${selectedLicenseIds.length} selected license keys? The users created by these keys will also be banned.`,
+        message: `Are you sure you want to revoke all ${effectiveSelectedCount} selected license keys? The users created by these keys will also be banned.`,
         type: 'warning',
         confirmText: 'Revoke Selected',
+        onConfirm: execute
+      })
+    } else if (action === 'reset-hwid') {
+      setConfirmModal({
+        show: true,
+        title: `Reset HWID for ${effectiveSelectedCount} License(s)?`,
+        message: 'Clears the bound Hardware ID and disconnects active sessions for linked users.',
+        type: 'info',
+        confirmText: 'Reset HWIDs',
+        onConfirm: execute
+      })
+    } else if (action === 'force-close') {
+      setConfirmModal({
+        show: true,
+        title: `Crash Active Apps (${effectiveSelectedCount})?`,
+        message: 'Sends a force-close command to any online client linked to the selected keys.',
+        type: 'danger',
+        confirmText: 'Crash Selected',
         onConfirm: execute
       })
     } else {
@@ -240,50 +310,48 @@ export default function Licenses() {
       .filter(l => selectedLicenseIds.includes(l._id))
       .map(l => l.key)
       .join('\n')
-    
+
     navigator.clipboard.writeText(selectedKeys)
     toast.success(`Copied ${selectedLicenseIds.length} key(s) to clipboard!`)
   }
 
-  const handleDeleteAllLicenses = async () => {
-    setConfirmModal({
-      show: true,
-      title: 'DELETE ALL LICENSES?',
-      message: `DANGER: Are you sure you want to delete ALL licenses for "${selectedApp.name}"? This will permanently delete all keys AND all users created by them. This cannot be undone!`,
-      type: 'danger',
-      confirmText: 'DELETE ALL',
-      onConfirm: async () => {
-        try {
-          await api.delete(`/licenses/application/${selectedApp._id}/all`)
-          toast.success('All application licenses successfully deleted.')
-          loadLicenses()
-        } catch (e: any) {
-          toast.error(e.response?.data?.error || 'Failed to delete all licenses')
-        }
-        setConfirmModal(prev => ({ ...prev, show: false }))
-      }
-    })
-  }
-
-  // ── Actions ────────────────────────────────────────────────────────────────
   const generateLicenses = async () => {
-    if (!selectedApp?._id) return
+    if (!selectedApp?._id || generating) return
+    const parsedCount = parseInt(form.count, 10)
+    if (!Number.isFinite(parsedCount) || parsedCount < 1 || parsedCount > 10) {
+      return toast.error('Enter Amount between 1 and 10 licenses')
+    }
+    const parsedDuration = parseInt(form.expiryDuration, 10)
+    if (form.expiryUnit !== 'lifetime' && (!Number.isFinite(parsedDuration) || parsedDuration < 1)) {
+      return toast.error('Enter a valid positive duration')
+    }
+
+    setGenerating(true)
     try {
-      await api.post('/licenses/generate', {
+      const res = await api.post('/licenses/generate', {
         applicationId: selectedApp._id,
-        count: form.count,
-        mask: form.mask || null,
-        uppercase: form.uppercase,
+        count: parsedCount,
+        mask: form.mask.trim() || null,
         subscriptionLevel: form.subscriptionLevel,
-        note: form.note || null,
+        note: form.note.trim() || null,
+        discord: form.discord.trim() || null,
         expiryUnit: form.expiryUnit,
-        expiryDuration: form.expiryUnit !== 'lifetime' ? form.expiryDuration : null
+        expiryDuration: form.expiryUnit !== 'lifetime' ? parsedDuration : null
       })
-      toast.success(`${form.count} license(s) generated!`)
+      const createdKeys = Array.isArray(res.data?.licenses)
+        ? res.data.licenses.map((l: any) => l.key).filter(Boolean)
+        : []
+      toast.success(`${createdKeys.length || parsedCount} license(s) generated!`)
       setShowGenerateModal(false)
-      loadLicenses()
+      setForm((prev) => ({ ...prev, count: '1', mask: '', note: '', discord: '' }))
+      if (createdKeys.length > 0) {
+        setGeneratedKeysModal(createdKeys)
+      }
+      loadLicenses(1, searchTerm, statusFilter, limit)
     } catch (e: any) {
       toast.error(e.response?.data?.error || 'Failed to generate')
+    } finally {
+      setGenerating(false)
     }
   }
 
@@ -296,20 +364,84 @@ export default function Licenses() {
     setEditTarget(license)
     setEditData({
       note: license.note || '',
+      discord: license.discord || '',
       subscriptionLevel: license.subscriptionLevel || 1,
       expiryUnit: license.expiryUnit || 'days',
-      expiryDuration: license.expiryDuration || 30
+      expiryDuration: String(license.expiryDuration || 30)
     })
     setShowEditModal(true)
   }
 
   const saveEdit = async () => {
     try {
-      await api.patch(`/licenses/${editTarget._id}`, editData)
+      const parsedDur = parseInt(editData.expiryDuration, 10)
+      await api.patch(`/licenses/${editTarget._id}`, {
+        ...editData,
+        expiryDuration: editData.expiryUnit !== 'lifetime' ? (Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : 30) : null
+      })
       toast.success('License updated!')
       setShowEditModal(false)
-      loadLicenses()
+      loadLicenses(currentPage, searchTerm, statusFilter, limit)
     } catch { toast.error('Failed to update') }
+  }
+
+  const resetLicenseHwid = async (id: string) => {
+    setConfirmModal({
+      show: true,
+      title: 'Reset HWID?',
+      message: 'Reset Hardware ID and disconnect active session for this license user?',
+      type: 'info',
+      confirmText: 'Reset Now',
+      onConfirm: async () => {
+        try {
+          await api.post(`/licenses/${id}/reset-hwid`)
+          toast.success('HWID reset for linked user')
+          loadLicenses(currentPage, searchTerm, statusFilter, limit)
+        } catch (e: any) { toast.error(e.response?.data?.error || 'Failed to reset HWID') }
+        setConfirmModal(prev => ({ ...prev, show: false }))
+      }
+    })
+  }
+
+  const forceCloseLicenseUser = async (id: string) => {
+    setConfirmModal({
+      show: true,
+      title: 'Crash Linked User App?',
+      message: 'Send force-close command to the online client running under this license?',
+      type: 'danger',
+      confirmText: 'Crash It',
+      onConfirm: async () => {
+        try {
+          await api.post(`/licenses/${id}/force-close`)
+          toast.success('Crash command sent')
+          loadLicenses(currentPage, searchTerm, statusFilter, limit)
+        } catch (e: any) { toast.error(e.response?.data?.error || 'User is not online') }
+        setConfirmModal(prev => ({ ...prev, show: false }))
+      }
+    })
+  }
+
+  const submitExtendTime = async () => {
+    const days = parseInt(extendDays || '0', 10) || 0
+    const hours = parseInt(extendHours || '0', 10) || 0
+    if (!extendMakeLifetime && days <= 0 && hours <= 0) {
+      return toast.error('Enter positive days/hours or select Lifetime')
+    }
+    setShowExtendModal(false)
+    await handleBulkAction('extend-time', { days, hours, makeLifetime: extendMakeLifetime })
+  }
+
+  const formatFrozenRemaining = (remainingMs: number) => {
+    if (!Number.isFinite(remainingMs) || remainingMs <= 0) return '0m left'
+    const totalMinutes = Math.ceil(remainingMs / 60_000)
+    const days = Math.floor(totalMinutes / (60 * 24))
+    const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+    const minutes = totalMinutes % 60
+    const parts: string[] = []
+    if (days > 0) parts.push(`${days}d`)
+    if (hours > 0) parts.push(`${hours}h`)
+    if (days === 0 && minutes > 0) parts.push(`${minutes}m`)
+    return `${parts.join(' ') || '1m'} left`
   }
 
   const pauseLicense = async (license: any) => {
@@ -416,44 +548,168 @@ export default function Licenses() {
       `}} />
 
       {/* Header */}
-      <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
-        <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">Licenses</h1>
-        <div className="flex items-center gap-3 w-full sm:w-auto">
-          <button
-            onClick={() => setShowGenerateModal(true)}
-            className="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={!selectedApp?._id}
-          >
-            <PlusIcon className="w-4 h-4" /> Generate Licenses
-          </button>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between mb-6">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">Licenses</h1>
+          {selectedApp?._id && (
+            <p className="text-xs font-semibold text-slate-400 mt-1">
+              Managing <span className="text-indigo-300 font-bold">{selectedApp.name}</span> • {totalLicenses} license(s)
+            </p>
+          )}
         </div>
+
+        {selectedApp?._id && (
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto">
+            {/* Search input */}
+            <div className="relative group w-full sm:w-64">
+              <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-gray-500 group-focus-within:text-indigo-400 transition-colors">
+                <MagnifyingGlassIcon className="w-4 h-4" />
+              </div>
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search key, user, Discord, note..."
+                className="w-full pl-10 pr-8 py-2.5 bg-black/45 border border-white/10 rounded-xl text-sm focus:outline-none focus:border-indigo-500/50 transition-all placeholder-gray-500 text-white"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white"
+                >
+                  <XMarkIcon className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
+              <select
+                value={limit}
+                onChange={(e) => setLimit(Number(e.target.value))}
+                aria-label="Licenses per page"
+                className="h-10 w-full sm:w-auto px-3 bg-black/45 border border-white/10 rounded-xl text-xs font-bold text-slate-300 focus:outline-none focus:border-indigo-500/50"
+              >
+                <option value={10} className="bg-[#0d0e16]">10 / page</option>
+                <option value={20} className="bg-[#0d0e16]">20 / page</option>
+                <option value={50} className="bg-[#0d0e16]">50 / page</option>
+                <option value={100} className="bg-[#0d0e16]">100 / page</option>
+              </select>
+
+              <button
+                onClick={() => setShowGenerateModal(true)}
+                className="h-10 px-4 sm:px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
+                disabled={!selectedApp?._id}
+              >
+                <PlusIcon className="w-4 h-4 shrink-0" /> Generate Licenses
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Status Quick Filter Bar */}
+      {selectedApp?._id && applications.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              { id: 'all', label: 'All Keys' },
+              { id: 'available', label: 'Available' },
+              { id: 'used', label: 'Used' },
+              { id: 'paused', label: 'Paused' },
+              { id: 'revoked', label: 'Revoked' },
+              { id: 'blacklisted', label: 'Blacklisted' },
+            ] as const).map((tab) => {
+              const active = statusFilter === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold uppercase tracking-wider border transition-all ${
+                    active
+                      ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-200 shadow-[0_0_15px_rgba(99,102,241,0.15)]'
+                      : 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-white hover:bg-white/[0.05]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              )
+            })}
+          </div>
+
+          {effectiveSelectedCount > 0 && (
+            <div className="flex items-center gap-2 text-xs font-bold text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 px-3 py-1.5 rounded-xl">
+              <span>{effectiveSelectedCount} selected</span>
+              <button
+                type="button"
+                onClick={() => { setSelectedLicenseIds([]); setSelectAllMatching(false) }}
+                className="ml-1 text-slate-400 hover:text-white underline"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {applications.length === 0 ? (
         <div className="text-center py-12 text-gray-400">Create an application first</div>
       ) : (
         <>
+          {/* Select-All-Across-Pages Banner */}
+          {licenses.length > 0 && selectedLicenseIds.length === licenses.length && totalLicenses > licenses.length && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
+              {selectAllMatching ? (
+                <>
+                  <span>All <strong className="text-white">{totalLicenses}</strong> matching licenses across all pages are selected.</span>
+                  <button type="button" onClick={() => { setSelectedLicenseIds([]); setSelectAllMatching(false) }} className="font-bold text-indigo-300 hover:text-white underline">Clear selection</button>
+                </>
+              ) : (
+                <>
+                  <span>All <strong className="text-white">{licenses.length}</strong> licenses on this page are selected.</span>
+                  <button type="button" onClick={() => setSelectAllMatching(true)} className="font-bold text-indigo-300 hover:text-white underline">Select all {totalLicenses} matching licenses</button>
+                </>
+              )}
+            </div>
+          )}
+
           {loading ? (
             <div className="flex justify-center py-12">
               <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-indigo-500" />
             </div>
           ) : licenses.length === 0 ? (
-            <div className="text-center py-12 text-gray-400">No licenses yet. Generate your first one!</div>
+            <div className="premium-card-indigo rounded-2xl text-center py-12 text-gray-400">
+              {searchTerm || statusFilter !== 'all' ? 'No matching licenses found.' : 'No licenses yet. Generate your first one!'}
+            </div>
           ) : (
-            <div className={`premium-card-indigo rounded-2xl overflow-hidden p-0 relative ${selectedLicenseIds.length > 0 ? 'mb-28 sm:mb-20' : ''}`}>
+            <div className={`premium-card-indigo rounded-2xl overflow-hidden p-0 relative ${effectiveSelectedCount > 0 ? 'mb-28 sm:mb-20' : ''}`}>
               {(() => {
                 const showCreatedBy = !!(selectedApp?.team && selectedApp.team.length > 0)
-                const allSelected = licenses.length > 0 && selectedLicenseIds.length === licenses.length
+                const allSelected = (licenses.length > 0 && selectedLicenseIds.length === licenses.length) || selectAllMatching
                 const toggleSelectAll = (checked: boolean) => {
+                  setSelectAllMatching(false)
                   setSelectedLicenseIds(checked ? licenses.map((l) => l._id) : [])
                 }
                 const toggleOne = (id: string, checked: boolean) => {
+                  setSelectAllMatching(false)
                   setSelectedLicenseIds((prev) =>
                     checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((item) => item !== id)
                   )
                 }
-                const formatDuration = (license: any) =>
-                  license.expiryUnit === 'lifetime' ? 'Lifetime' : `${license.expiryDuration} ${license.expiryUnit}`
+                const formatDuration = (license: any) => {
+                  if (license.paused && license.usedBy?.paused && typeof license.usedBy?.pausedRemainingMs === 'number') {
+                    return (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-200">
+                        Frozen · {formatFrozenRemaining(license.usedBy.pausedRemainingMs)}
+                      </span>
+                    )
+                  }
+                  if (license.used && license.expiryDate) {
+                    return formatToDDMMYYYY(license.expiryDate, 'Lifetime', true)
+                  }
+                  return license.expiryUnit === 'lifetime' ? 'Lifetime' : `${license.expiryDuration} ${license.expiryUnit}`
+                }
 
                 return (
                   <>
@@ -480,7 +736,7 @@ export default function Licenses() {
 
                       <div className="divide-y divide-white/[0.06] md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-4">
                         {licenses.map((license: any) => {
-                          const isSelected = selectedLicenseIds.includes(license._id)
+                          const isSelected = selectAllMatching || selectedLicenseIds.includes(license._id)
                           return (
                             <div
                               key={license._id}
@@ -520,6 +776,8 @@ export default function Licenses() {
                                   onCopy={copyKey}
                                   onEdit={openEditModal}
                                   onPause={pauseLicense}
+                                  onResetHwid={resetLicenseHwid}
+                                  onForceClose={forceCloseLicenseUser}
                                   onRevoke={revokeLicense}
                                   onBlacklist={openBlacklistModal}
                                   onDelete={deleteLicense}
@@ -528,8 +786,8 @@ export default function Licenses() {
 
                               <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-xl border border-white/[0.06] bg-black/30 p-3 text-xs">
                                 <div className="min-w-0">
-                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Duration</p>
-                                  <p className="font-semibold text-slate-200 truncate">{formatDuration(license)}</p>
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Expiry</p>
+                                  <div className="font-semibold text-slate-200 truncate">{formatDuration(license)}</div>
                                 </div>
 
                                 <div className="min-w-0">
@@ -538,15 +796,20 @@ export default function Licenses() {
                                 </div>
 
                                 <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Discord</p>
+                                  <p className="text-indigo-300 font-medium truncate">{license.discord || '—'}</p>
+                                </div>
+
+                                <div className="min-w-0">
                                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Note</p>
                                   <p className="text-slate-300 truncate">{license.note || '—'}</p>
                                 </div>
 
-                                <div className="min-w-0">
-                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Created</p>
-                                  <p className="text-[11px] font-medium text-slate-300 truncate">
+                                <div className="col-span-2 min-w-0 flex items-center justify-between pt-1 border-t border-white/[0.05]">
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Created</span>
+                                  <span className="text-[11px] font-medium text-slate-300 truncate">
                                     {formatToDDMMYYYY(license.createdAt, 'N/A', true)}
-                                  </p>
+                                  </span>
                                 </div>
 
                                 {showCreatedBy && (
@@ -581,6 +844,7 @@ export default function Licenses() {
                             <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Status</th>
                             <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Expiry</th>
                             <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Used By</th>
+                            <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Discord</th>
                             <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Note</th>
                             {showCreatedBy && (
                               <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created By</th>
@@ -591,28 +855,29 @@ export default function Licenses() {
                         </thead>
                         <tbody className="divide-y divide-white/[0.04]">
                           {licenses.map((license: any) => (
-                            <tr key={license._id} className={`hover:bg-white/[0.02] transition-colors ${selectedLicenseIds.includes(license._id) ? 'bg-indigo-500/5' : ''}`}>
+                            <tr key={license._id} className={`hover:bg-white/[0.02] transition-colors ${selectAllMatching || selectedLicenseIds.includes(license._id) ? 'bg-indigo-500/5' : ''}`}>
                               <td className="px-5 py-4 w-12">
                                 <input
                                   type="checkbox"
-                                  checked={selectedLicenseIds.includes(license._id)}
+                                  checked={selectAllMatching || selectedLicenseIds.includes(license._id)}
                                   onChange={(e) => toggleOne(license._id, e.target.checked)}
                                   className="w-4 h-4 rounded border-white/10 bg-black/40 text-indigo-600 accent-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
                                 />
                               </td>
                               <td className="px-5 py-4">
                                 <div className="flex items-center gap-2.5">
-                                  <code className="font-mono text-xs text-slate-200 bg-white/[0.04] border border-white/[0.06] px-2 py-0.5 rounded truncate max-w-[200px]">{license.key}</code>
+                                  <code className="font-mono text-xs text-slate-200 bg-white/[0.04] border border-white/[0.06] px-2 py-0.5 rounded truncate max-w-[220px]">{license.key}</code>
                                   <button onClick={() => copyKey(license.key)} className="text-slate-500 hover:text-indigo-400 transition-colors flex-shrink-0">
                                     <DocumentDuplicateIcon className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               </td>
                               <td className="px-5 py-4">{getStatusBadge(license)}</td>
-                              <td className="px-5 py-4 text-xs font-semibold text-slate-300">{formatDuration(license)}</td>
+                              <td className="px-5 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">{formatDuration(license)}</td>
                               <td className="px-5 py-4 text-xs font-semibold text-slate-300">
                                 {license.usedBy?.username || '—'}
                               </td>
+                              <td className="px-5 py-4 text-xs font-medium text-indigo-300">{license.discord || '—'}</td>
                               <td className="px-5 py-4 text-xs font-medium text-slate-400">{license.note || '—'}</td>
                               {showCreatedBy && (
                                 <td className="px-5 py-4">
@@ -621,7 +886,7 @@ export default function Licenses() {
                                   </span>
                                 </td>
                               )}
-                              <td className="px-5 py-4 text-xs font-semibold text-slate-300">
+                              <td className="px-5 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
                                 {formatToDDMMYYYY(license.createdAt, 'N/A', true)}
                               </td>
                               <td className="px-5 py-4 text-right">
@@ -630,6 +895,8 @@ export default function Licenses() {
                                   onCopy={copyKey}
                                   onEdit={openEditModal}
                                   onPause={pauseLicense}
+                                  onResetHwid={resetLicenseHwid}
+                                  onForceClose={forceCloseLicenseUser}
                                   onRevoke={revokeLicense}
                                   onBlacklist={openBlacklistModal}
                                   onDelete={deleteLicense}
@@ -695,60 +962,78 @@ export default function Licenses() {
           )}
 
           {/* Bulk Controls Panel (outside blur/overflow card so fixed stays pinned to viewport) */}
-          {selectedLicenseIds.length > 0 && (
+          {effectiveSelectedCount > 0 && (
             <div className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 lg:left-[calc(50%+145px)] w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-4xl z-[999]">
               <div className="bg-[#101018]/95 backdrop-blur-xl border border-primary-500/30 px-3.5 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-2xl flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 max-h-[45vh] overflow-y-auto">
                 <div className="flex items-center justify-between sm:justify-start gap-3">
                   <div className="text-xs sm:text-sm font-semibold text-gray-300">
-                    Selected: <span className="text-primary-400 font-mono">{selectedLicenseIds.length}</span> keys
+                    Selected: <span className="text-primary-400 font-mono">{effectiveSelectedCount}</span> key(s)
                   </div>
                   <button
-                    onClick={() => setSelectedLicenseIds([])}
+                    onClick={() => { setSelectedLicenseIds([]); setSelectAllMatching(false) }}
                     className="sm:hidden text-[11px] font-bold text-gray-300 hover:text-white px-2.5 py-1 rounded-lg bg-white/5 border border-white/10"
                   >
-                    Cancel
+                    Clear
                   </button>
                 </div>
                 <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
                   <button
                     onClick={handleBulkCopyKeys}
-                    className="px-2 sm:px-3.5 py-2 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 text-indigo-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                    className="px-2 sm:px-3 py-2 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 text-indigo-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
                   >
-                    📋 Copy Keys
-                  </button>
-                  <button
-                    onClick={() => handleBulkAction('revoke')}
-                    className="px-2 sm:px-3.5 py-2 bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 text-yellow-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
-                  >
-                    🚫 Revoke
-                  </button>
-                  <button
-                    onClick={() => handleBulkAction('unrevoke')}
-                    className="px-2 sm:px-3.5 py-2 bg-green-500/10 hover:bg-green-500/20 border border-green-500/20 text-green-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
-                  >
-                    ✅ Unrevoke
+                    📋 Copy
                   </button>
                   <button
                     onClick={() => handleBulkAction('pause')}
-                    className="px-2 sm:px-3.5 py-2 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 text-purple-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                    className="px-2 sm:px-3 py-2 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 text-purple-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
                   >
                     ⏸️ Pause
                   </button>
                   <button
                     onClick={() => handleBulkAction('unpause')}
-                    className="px-2 sm:px-3.5 py-2 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                    className="px-2 sm:px-3 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
                   >
-                    ▶️ Play
+                    ▶️ Unpause
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('reset-hwid')}
+                    className="px-2 sm:px-3 py-2 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 text-sky-300 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    🔄 Reset HWID
+                  </button>
+                  <button
+                    onClick={() => setShowExtendModal(true)}
+                    className="px-2 sm:px-3 py-2 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    ⏱️ Add Time
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('force-close')}
+                    className="px-2 sm:px-3 py-2 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    💥 Crash
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('revoke')}
+                    className="px-2 sm:px-3 py-2 bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 text-yellow-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    🚫 Revoke
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('unrevoke')}
+                    className="px-2 sm:px-3 py-2 bg-green-500/10 hover:bg-green-500/20 border border-green-500/20 text-green-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    ✅ Unrevoke
                   </button>
                   <button
                     onClick={() => handleBulkAction('delete')}
-                    className="px-2 sm:px-3.5 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                    className="px-2 sm:px-3 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
                   >
                     🗑️ Delete
                   </button>
                 </div>
                 <button
-                  onClick={() => setSelectedLicenseIds([])}
+                  onClick={() => { setSelectedLicenseIds([]); setSelectAllMatching(false) }}
                   className="hidden sm:inline-block text-xs font-bold text-gray-500 hover:text-gray-300 transition-colors"
                 >
                   Cancel
@@ -757,6 +1042,107 @@ export default function Licenses() {
             </div>
           )}
         </>
+      )}
+
+      {/* ── Bulk Extend Time Modal ────────────────────────────────────────── */}
+      {showExtendModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+          <div className="modal-card max-w-md w-full">
+            <div className="flex justify-between items-center mb-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400">
+                  <ClockIcon className="w-5 h-5" />
+                </span>
+                <div>
+                  <h2 className="text-lg font-bold text-white">Add Time to Selected Licenses</h2>
+                  <p className="text-xs text-slate-400">Applying to {effectiveSelectedCount} license(s)</p>
+                </div>
+              </div>
+              <button onClick={() => setShowExtendModal(false)} className="text-gray-400 hover:text-white"><XMarkIcon className="w-5 h-5" /></button>
+            </div>
+            <div className="space-y-4">
+              <label className="flex items-center justify-between px-4 py-3 bg-dark-bg border border-dark-border rounded-xl cursor-pointer">
+                <span className="text-sm font-medium text-slate-200">Upgrade selected keys &amp; users to Lifetime</span>
+                <input type="checkbox" checked={extendMakeLifetime} onChange={(e) => setExtendMakeLifetime(e.target.checked)} className="w-4 h-4 accent-indigo-600" />
+              </label>
+              {!extendMakeLifetime && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-400 mb-2">Days to Add</label>
+                    <input type="number" min="0" value={extendDays} onChange={(e) => setExtendDays(e.target.value)} className="input" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase text-slate-400 mb-2">Hours to Add</label>
+                    <input type="number" min="0" value={extendHours} onChange={(e) => setExtendHours(e.target.value)} className="input" />
+                  </div>
+                </div>
+              )}
+              <div className="flex gap-2 pt-2">
+                <button onClick={() => setShowExtendModal(false)} className="btn btn-secondary flex-1">Cancel</button>
+                <button onClick={submitExtendTime} className="btn btn-primary flex-1">Apply Time</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Generated Batch Keys Result Modal ─────────────────────────────── */}
+      {generatedKeysModal.length > 0 && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+          <div className="modal-card max-w-md w-full">
+            <div className="flex justify-between items-center mb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
+                  <CheckIcon className="w-5 h-5" />
+                </span>
+                <div>
+                  <h2 className="text-lg font-bold text-white">{generatedKeysModal.length} License Key{generatedKeysModal.length === 1 ? '' : 's'} Generated</h2>
+                  <p className="text-xs text-slate-400">Ready to copy and send to buyer</p>
+                </div>
+              </div>
+              <button onClick={() => setGeneratedKeysModal([])} className="text-gray-400 hover:text-white"><XMarkIcon className="w-5 h-5" /></button>
+            </div>
+
+            <div className="max-h-60 overflow-y-auto space-y-2 rounded-xl border border-white/10 bg-black/40 p-3 mb-4">
+              {generatedKeysModal.map((k, idx) => (
+                <div key={k} className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] border border-white/[0.06] px-3 py-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[10px] font-bold text-slate-500 w-4">{idx + 1}.</span>
+                    <code className="font-mono text-xs text-emerald-300 truncate">{k}</code>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyKey(k)}
+                    className="shrink-0 p-1.5 rounded-lg bg-white/5 hover:bg-indigo-500/20 text-slate-300 hover:text-indigo-300 transition-colors"
+                    title="Copy key"
+                  >
+                    <DocumentDuplicateIcon className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setGeneratedKeysModal([])}
+                className="btn btn-secondary flex-1"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(generatedKeysModal.join('\n'))
+                  toast.success(`Copied all ${generatedKeysModal.length} key(s)!`)
+                }}
+                className="btn btn-primary flex-1"
+              >
+                Copy All ({generatedKeysModal.length})
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ── Generate Modal ────────────────────────────────────────────── */}
@@ -769,31 +1155,46 @@ export default function Licenses() {
             </div>
             <div className="space-y-4">
               <div>
-                <label className="block text-sm font-medium mb-2">Amount <span className="text-red-400">*</span></label>
-                <input type="number" value={form.count} onChange={(e) => setForm({ ...form, count: parseInt(e.target.value) })} className="input" min="1" max="100" />
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium">Amount <span className="text-red-400">*</span></label>
+                  <span className="text-[11px] text-slate-400 font-semibold">Max 10 keys</span>
+                </div>
+                <input
+                  type="number"
+                  value={form.count}
+                  onChange={(e) => setForm({ ...form, count: e.target.value })}
+                  className="input"
+                  min="1"
+                  max="10"
+                  placeholder="1 to 10"
+                />
               </div>
               <div>
-                <label className="block text-sm font-medium mb-2">License Mask</label>
-                <input type="text" value={form.mask} onChange={(e) => setForm({ ...form, mask: e.target.value })} className="input" placeholder="Enter mask pattern" />
-                <p className="text-xs text-gray-500 mt-1">Use # for random characters. Leave empty for default format.</p>
-                <div className="flex gap-4 mt-2">
-                  <label className="flex items-center gap-2 text-sm cursor-pointer">
-                    <input type="radio" checked={!form.uppercase} onChange={() => setForm({ ...form, uppercase: false })} /> Lowercase
-                  </label>
-                  <label className="flex items-center gap-2 text-sm cursor-pointer">
-                    <input type="radio" checked={form.uppercase} onChange={() => setForm({ ...form, uppercase: true })} /> Uppercase
-                  </label>
-                </div>
+                <label className="block text-sm font-medium mb-2">License Mask <span className="text-xs text-gray-500 font-normal">(Optional)</span></label>
+                <input
+                  type="text"
+                  value={form.mask}
+                  onChange={(e) => setForm({ ...form, mask: e.target.value })}
+                  className="input"
+                  placeholder="e.g. Adarsh or ADARSH-####-####"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Leave empty for short 4-part key. Enter a name like <code className="text-slate-300">Adarsh</code> or use <code className="text-slate-300">#</code> for random characters.
+                </p>
               </div>
               <div>
                 <label className="block text-sm font-medium mb-2">Subscription Level</label>
-                <select value={form.subscriptionLevel} onChange={(e) => setForm({ ...form, subscriptionLevel: parseInt(e.target.value) })} className="input">
+                <select value={form.subscriptionLevel} onChange={(e) => setForm({ ...form, subscriptionLevel: parseInt(e.target.value, 10) })} className="input">
                   {[1,2,3,4,5].map(n => <option key={n} value={n}>{n} {n === 1 ? '(default)' : ''}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium mb-2">Note</label>
+                <label className="block text-sm font-medium mb-2">Note <span className="text-xs text-gray-500 font-normal">(Optional)</span></label>
                 <input type="text" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} className="input" placeholder="Optional note" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-2">Discord Username / Account <span className="text-xs text-gray-500 font-normal">(Optional)</span></label>
+                <input type="text" value={form.discord} onChange={(e) => setForm({ ...form, discord: e.target.value })} className="input" placeholder="Buyer Discord username if any" />
               </div>
               <div className="flex gap-4">
                 <div className="flex-1">
@@ -809,13 +1210,15 @@ export default function Licenses() {
                 {form.expiryUnit !== 'lifetime' && (
                   <div className="flex-1">
                     <label className="block text-sm font-medium mb-2">Duration <span className="text-red-400">*</span></label>
-                    <input type="number" value={form.expiryDuration} onChange={(e) => setForm({ ...form, expiryDuration: parseInt(e.target.value) })} className="input" min="1" />
+                    <input type="number" value={form.expiryDuration} onChange={(e) => setForm({ ...form, expiryDuration: e.target.value })} className="input" min="1" />
                   </div>
                 )}
               </div>
               <div className="flex gap-2 pt-2">
                 <button onClick={() => setShowGenerateModal(false)} className="btn btn-secondary flex-1">Cancel</button>
-                <button onClick={generateLicenses} className="btn btn-primary flex-1">Generate</button>
+                <button onClick={generateLicenses} disabled={generating} className="btn btn-primary flex-1">
+                  {generating ? 'Generating...' : 'Generate'}
+                </button>
               </div>
             </div>
           </div>
@@ -836,8 +1239,12 @@ export default function Licenses() {
                 <input type="text" value={editData.note} onChange={(e) => setEditData({ ...editData, note: e.target.value })} className="input" placeholder="Optional note" />
               </div>
               <div>
+                <label className="block text-sm font-medium mb-2">Discord Username / Account</label>
+                <input type="text" value={editData.discord} onChange={(e) => setEditData({ ...editData, discord: e.target.value })} className="input" placeholder="Buyer Discord username (optional)" />
+              </div>
+              <div>
                 <label className="block text-sm font-medium mb-2">Subscription Level</label>
-                <select value={editData.subscriptionLevel} onChange={(e) => setEditData({ ...editData, subscriptionLevel: parseInt(e.target.value) })} className="input">
+                <select value={editData.subscriptionLevel} onChange={(e) => setEditData({ ...editData, subscriptionLevel: parseInt(e.target.value, 10) })} className="input">
                   {[1,2,3,4,5].map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
               </div>
@@ -855,7 +1262,7 @@ export default function Licenses() {
                 {editData.expiryUnit !== 'lifetime' && (
                   <div className="flex-1">
                     <label className="block text-sm font-medium mb-2">Duration</label>
-                    <input type="number" value={editData.expiryDuration} onChange={(e) => setEditData({ ...editData, expiryDuration: parseInt(e.target.value) })} className="input" min="1" />
+                    <input type="number" value={editData.expiryDuration} onChange={(e) => setEditData({ ...editData, expiryDuration: e.target.value })} className="input" min="1" />
                   </div>
                 )}
               </div>

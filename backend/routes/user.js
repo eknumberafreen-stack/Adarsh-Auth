@@ -425,6 +425,9 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
             u.pausedExpiry = new Date(now + nextRemainingMs);
           }
           await u.save();
+          if (makeLifetime) {
+            await License.updateMany({ usedBy: u._id, applicationId: appId }, { $set: { expiryUnit: 'lifetime', expiryDuration: null, expiryDate: null } });
+          }
           updated++;
           continue;
         }
@@ -435,11 +438,14 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
         }
         if (makeLifetime) {
           u.expiryDate = null;
+          await u.save();
+          await License.updateMany({ usedBy: u._id, applicationId: appId }, { $set: { expiryUnit: 'lifetime', expiryDuration: null, expiryDate: null } });
         } else {
           const base = Math.max(new Date(u.expiryDate).getTime(), now);
           u.expiryDate = new Date(base + addMs);
+          await u.save();
+          await License.updateMany({ usedBy: u._id, applicationId: appId }, { $set: { expiryDate: u.expiryDate } });
         }
-        await u.save();
         updated++;
       }
 
@@ -451,6 +457,7 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
     case 'delete': {
       const delRes = await AppUser.deleteMany({ _id: { $in: targetIds }, applicationId: appId });
       await Session.deleteMany({ userId: { $in: targetIds } });
+      await Promise.all(targetIds.map((uid) => clearUserRedisSessions(redis, uid, appId)));
       req.application.userCount = await AppUser.countDocuments({ applicationId: appId });
       await req.application.save();
       affected = delRes.deletedCount ?? targetIds.length;

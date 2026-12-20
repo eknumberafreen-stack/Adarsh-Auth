@@ -174,6 +174,7 @@ router.post('/register',
         applicationId: req.application._id,
         used: false,
         revoked: false,
+        paused: { $ne: true },
         blacklisted: false
       },
       { $set: { used: true, usedAt: new Date() } },
@@ -457,6 +458,10 @@ router.post('/license',
 
     if (!license) {
       return fail(req, res, 400, 'invalidLicense', 'Invalid License Key.');
+    }
+
+    if (license.paused) {
+      return fail(req, res, 403, 'accountPaused', 'Your subscription is currently paused.');
     }
 
     // If license already used — try to log in the bound user

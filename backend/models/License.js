@@ -16,6 +16,7 @@ const licenseSchema = new mongoose.Schema({
   },
   mask: { type: String, default: null },
   note: { type: String, default: null },
+  discord: { type: String, default: null, trim: true },
   subscriptionLevel: { type: Number, default: 1 },
   expiryUnit: {
     type: String,
@@ -48,15 +49,22 @@ const licenseSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-// Generate key with optional mask
-licenseSchema.statics.generateKey = function(mask, uppercase = true) {
-  if (mask) {
-    const chars = uppercase
-      ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-      : 'abcdefghijklmnopqrstuvwxyz0123456789';
-    return mask.replace(/#/g, () => chars[Math.floor(Math.random() * chars.length)]);
+// Generate short 16-char (4x4) key by default, or apply custom mask/prefix uniquely
+licenseSchema.statics.generateKey = function(mask) {
+  const alphaNum = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const randChars = (len) =>
+    Array.from({ length: len }, () => alphaNum[crypto.randomInt(0, alphaNum.length)]).join('');
+
+  if (mask && String(mask).trim()) {
+    const cleanMask = String(mask).trim();
+    if (cleanMask.includes('#')) {
+      return cleanMask.replace(/#/g, () => alphaNum[crypto.randomInt(0, alphaNum.length)]);
+    }
+    const prefix = cleanMask.replace(/\s+/g, '-').toUpperCase();
+    return `${prefix}-${randChars(4)}-${randChars(4)}`;
   }
-  const raw = crypto.randomBytes(16).toString('hex').toUpperCase();
+
+  const raw = crypto.randomBytes(8).toString('hex').toUpperCase();
   return raw.match(/.{1,4}/g).join('-');
 };
 

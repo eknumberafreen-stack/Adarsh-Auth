@@ -162,8 +162,10 @@ describe('Time-freezing pause / unpause system', () => {
     assert.equal(user.pausedRemainingMs, null);
     assert.equal(user.pausedExpiry, null);
     assert.equal(user.expiryDate.getTime(), t1 + remaining24h);
-    assert.equal(licenseUpdates.length, 1);
-    assert.equal(licenseUpdates[0].update.$set.expiryDate.getTime(), t1 + remaining24h);
+    assert.equal(licenseUpdates.length, 2);
+    assert.equal(licenseUpdates[0].update.$set.paused, true);
+    assert.equal(licenseUpdates[1].update.$set.paused, false);
+    assert.equal(licenseUpdates[1].update.$set.expiryDate.getTime(), t1 + remaining24h);
   });
 
   test('preserves Lifetime subscriptions across pause and unpause', async () => {
@@ -352,6 +354,370 @@ describe('HTTP router integration for /api/auth/refresh & /api/users/:id/(un)pau
       AppUser.findById = origAppUserFindById;
       AppUser.find = origAppUserFind;
       Application.findById = origAppFindById;
+    }
+  });
+});
+
+describe('License upgrades: 4x4 format, mask prefix/wildcards, max-10, discord & 2-way sync', () => {
+  test('License.generateKey returns 16-char 4x4 hex format by default and handles masks uniquely', () => {
+    const defKey = License.generateKey();
+    assert.match(defKey, /^[A-F0-9]{4}(-[A-F0-9]{4}){3}$/);
+    assert.equal(defKey.length, 19);
+
+    // Mask without # uses prefix + 2 unique 4-char blocks so multi-key generation works
+    const pref1 = License.generateKey('Adarsh');
+    const pref2 = License.generateKey('Adarsh');
+    assert.match(pref1, /^ADARSH-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    assert.match(pref2, /^ADARSH-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    assert.notEqual(pref1, pref2);
+
+    // Mask with # replaces wildcards in uppercase
+    const wild = License.generateKey('AD-####-####');
+    assert.match(wild, /^AD-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+    // Batch of 10 default keys are all distinct
+    const batch = new Set(Array.from({ length: 10 }, () => License.generateKey()));
+    assert.equal(batch.size, 10);
+  });
+
+  test('pauseUsers and unpauseUsers sync paused state and restored expiry onto linked License', async () => {
+    const appId = oid();
+    const userId = oid();
+    const origUpdateMany = License.updateMany;
+    const origDeleteMany = Session.deleteMany;
+    const licenseUpdates = [];
+
+    License.updateMany = async (filter, update) => {
+      licenseUpdates.push({ filter, update });
+      return { modifiedCount: 1 };
+    };
+    Session.deleteMany = async () => ({ deletedCount: 1 });
+
+    const user = {
+      _id: userId,
+      applicationId: appId,
+      paused: false,
+      pausedAt: null,
+      pausedRemainingMs: null,
+      pausedExpiry: null,
+      expiryDate: new Date(1_700_000_000_000 + 36 * 3600_000),
+      async save() { return this; },
+    };
+
+    try {
+      await pauseUsers([user], null, 1_700_000_000_000);
+      assert.equal(licenseUpdates.length, 1);
+      assert.deepEqual(licenseUpdates[0].update.$set, { paused: true });
+
+      const unpauseTime = 1_700_050_000_000;
+      await unpauseUsers([user], unpauseTime);
+      assert.equal(licenseUpdates.length, 2);
+      assert.equal(licenseUpdates[1].update.$set.paused, false);
+      assert.equal(
+        licenseUpdates[1].update.$set.expiryDate.getTime(),
+        unpauseTime + 36 * 3600_000
+      );
+    } finally {
+      License.updateMany = origUpdateMany;
+      Session.deleteMany = origDeleteMany;
+    }
+  });
+
+  test('HTTP /api/licenses/generate, /application search/status, /:id/reset-hwid, and /bulk-action work end-to-end', async () => {
+    const ownerId = oid();
+    const appId = oid();
+    const userId = oid();
+    const licId = oid();
+
+    const ownerUser = {
+      _id: ownerId,
+      ownerId: 'OWNER12345',
+      username: 'owner',
+      email: 'owner@test.local',
+      isActive: true,
+      sessionVersion: 0,
+      refreshTokens: [],
+      async save() { return this; },
+      plan: {
+        name: 'enterprise',
+        limits: { applications: -1, usersPerApp: -1, licensesPerApp: -1 },
+        features: {},
+      },
+    };
+    const appDoc = {
+      _id: appId,
+      userId: ownerId,
+      team: [],
+      name: 'COVER EXE',
+    };
+    const appUserDoc = {
+      _id: userId,
+      username: 'buyer_user',
+      applicationId: appId,
+      hwid: 'OLD-HWID-1234',
+      paused: false,
+      pausedAt: null,
+      pausedRemainingMs: null,
+      pausedExpiry: null,
+      expiryDate: new Date(Date.now() + 2 * 86400_000),
+      async resetHwid() { this.hwid = null; return this; },
+      async save() { return this; },
+    };
+
+    const licenseDocs = [
+      {
+        _id: licId,
+        key: '29D6-F96E-B6EE-A817-4147-003A-F7C2-8363', // Existing old 8-segment format stays valid
+        applicationId: appDoc,
+        used: true,
+        usedBy: userId,
+        revoked: false,
+        blacklisted: false,
+        paused: false,
+        discord: 'adarsh_buyer#0001',
+        note: 'vip',
+        expiryUnit: 'days',
+        expiryDuration: 2,
+        expiryDate: appUserDoc.expiryDate,
+        createdAt: new Date(),
+        async save() { return this; },
+      },
+    ];
+
+    const redisSets = new Map([[`user_sessions:${userId}:${appId}`, new Set(['tok-abc'])]]);
+    const redisHashes = new Map([['sess:tok-abc', { hwid: 'OLD-HWID-1234', ip: '1.2.3.4' }]]);
+    const mockRedis = {
+      async get() { return null; },
+      async del(k) { redisSets.delete(k); redisHashes.delete(k); return 1; },
+      async sMembers(k) { return Array.from(redisSets.get(k) || []); },
+      async hGetAll(k) { return redisHashes.get(k) || {}; },
+      async hSet(k, f, v) { const h = redisHashes.get(k) || {}; h[f] = v; redisHashes.set(k, h); return 1; },
+    };
+
+    const Application = require('../models/Application');
+    const AppUser = require('../models/AppUser');
+    const redisCfg = require('../config/redis');
+
+    const orig = {
+      UserFindById: User.findById,
+      UserUpdateOne: User.updateOne,
+      AppFindById: Application.findById,
+      AppUserFind: AppUser.find,
+      AppUserFindById: AppUser.findById,
+      AppUserUpdateMany: AppUser.updateMany,
+      LicExists: License.exists,
+      LicCreate: License.create,
+      LicFind: License.find,
+      LicCount: License.countDocuments,
+      LicFindById: License.findById,
+      LicUpdateMany: License.updateMany,
+      SessDeleteMany: Session.deleteMany,
+      GetRedisClient: redisCfg.getRedisClient,
+    };
+
+    User.findById = (id) => {
+      const matched = String(id) === String(ownerId) ? ownerUser : null;
+      const chain = {
+        select() { return Promise.resolve(matched); },
+        populate() { return Promise.resolve(matched); },
+        then(res, rej) { return Promise.resolve(matched).then(res, rej); },
+      };
+      return chain;
+    };
+    User.updateOne = async (filter, update) => {
+      if (String(filter._id) !== String(ownerId)) return { modifiedCount: 0 };
+      if (update.$set) Object.assign(ownerUser, update.$set);
+      return { modifiedCount: 1 };
+    };
+    Application.findById = async (id) => (String(id) === String(appId) ? appDoc : null);
+    AppUser.find = (query = {}) => {
+      const matches = [appUserDoc].filter((u) => {
+        if (query._id?.$in) return query._id.$in.some((id) => String(id) === String(u._id));
+        if (query.username?.$regex) return new RegExp(query.username.$regex, 'i').test(u.username);
+        return true;
+      });
+      const chain = {
+        select() { return chain; },
+        lean() { return Promise.resolve(matches); },
+        then(res, rej) { return Promise.resolve(matches).then(res, rej); },
+      };
+      return chain;
+    };
+    AppUser.findById = async (id) => (String(id?._id || id) === String(userId) ? appUserDoc : null);
+    AppUser.updateMany = async (_filter, update) => {
+      if (update.$set) Object.assign(appUserDoc, update.$set);
+      return { modifiedCount: 1 };
+    };
+    License.exists = async ({ key }) => licenseDocs.some((l) => l.key === key) ? { _id: licId } : null;
+    License.countDocuments = async () => licenseDocs.length;
+    License.create = async (data) => {
+      const doc = { _id: oid(), used: false, revoked: false, blacklisted: false, paused: false, createdAt: new Date(), ...data, async save() { return this; } };
+      licenseDocs.push(doc);
+      return doc;
+    };
+    License.find = (filter = {}) => {
+      let rows = licenseDocs.filter((l) => {
+        if (filter._id?.$in) return filter._id.$in.some((id) => String(id) === String(l._id));
+        if (filter.$and) {
+          for (const clause of filter.$and) {
+            if (clause.paused === true && !l.paused) return false;
+            if (clause.used === false && l.used) return false;
+            if (clause.$or) {
+              const hit = clause.$or.some((cond) => {
+                if (cond.discord?.$regex) return new RegExp(cond.discord.$regex, 'i').test(l.discord || '');
+                if (cond.key?.$regex) return new RegExp(cond.key.$regex, 'i').test(l.key || '');
+                if (cond.note?.$regex) return new RegExp(cond.note.$regex, 'i').test(l.note || '');
+                return false;
+              });
+              if (!hit) return false;
+            }
+          }
+        }
+        return true;
+      });
+      const chain = {
+        select() { return chain; },
+        populate() { return chain; },
+        sort() { return chain; },
+        skip() { return chain; },
+        limit() { return chain; },
+        then(res, rej) { return Promise.resolve(rows).then(res, rej); },
+      };
+      return chain;
+    };
+    License.findById = (id) => ({
+      populate() {
+        return Promise.resolve(licenseDocs.find((l) => String(l._id) === String(id)) || null);
+      },
+    });
+    License.updateMany = async (filter, update) => {
+      for (const l of licenseDocs) {
+        const matchIds = !filter._id?.$in || filter._id.$in.some((id) => String(id) === String(l._id));
+        if (matchIds && update.$set) Object.assign(l, update.$set);
+      }
+      return { modifiedCount: 1 };
+    };
+    Session.deleteMany = async () => ({ deletedCount: 1 });
+    redisCfg.getRedisClient = () => mockRedis;
+
+    delete require.cache[require.resolve('../routes/license')];
+    const licenseRouter = require('../routes/license');
+    const expressApp = express();
+    expressApp.use(express.json());
+    expressApp.use((req, _res, next) => { req.cookies = {}; next(); });
+    expressApp.use('/api/licenses', licenseRouter);
+    const server = http.createServer(expressApp);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+
+    const callJson = (method, route, body, token) =>
+      new Promise((resolve, reject) => {
+        const data = body ? JSON.stringify(body) : null;
+        const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+        if (data) headers['Content-Length'] = Buffer.byteLength(data);
+        const req = http.request({ host: '127.0.0.1', port, path: route, method, headers }, (res) => {
+          let raw = '';
+          res.on('data', (c) => { raw += c; });
+          res.on('end', () => resolve({ status: res.statusCode, json: raw ? JSON.parse(raw) : {} }));
+        });
+        req.on('error', reject);
+        if (data) req.write(data);
+        req.end();
+      });
+
+    try {
+      const tokens = await issueDashboardTokens(ownerUser);
+
+      // 1) Reject >10 keys
+      const tooMany = await callJson(
+        'POST',
+        '/api/licenses/generate',
+        { applicationId: String(appId), count: 11, expiryUnit: 'days', expiryDuration: 7 },
+        tokens.accessToken
+      );
+      assert.equal(tooMany.status, 400);
+
+      // 2) Generate 5 keys with mask='Adarsh' and discord='buyer#9999'
+      const gen = await callJson(
+        'POST',
+        '/api/licenses/generate',
+        { applicationId: String(appId), count: 5, mask: 'Adarsh', discord: 'buyer#9999', expiryUnit: 'days', expiryDuration: 7 },
+        tokens.accessToken
+      );
+      assert.equal(gen.status, 201);
+      assert.equal(gen.json.licenses.length, 5);
+      const uniqueKeys = new Set(gen.json.licenses.map((l) => l.key));
+      assert.equal(uniqueKeys.size, 5);
+      for (const l of gen.json.licenses) {
+        assert.match(l.key, /^ADARSH-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+        assert.equal(l.discord, 'buyer#9999');
+      }
+
+      // 3) Search licenses by discord handle & status=available
+      const searchRes = await callJson(
+        'GET',
+        `/api/licenses/application/${appId}?search=buyer%239999&status=available&limit=10`,
+        null,
+        tokens.accessToken
+      );
+      assert.equal(searchRes.status, 200);
+      assert.equal(searchRes.json.licenses.length, 5);
+
+      // 4) Reset HWID directly from Licenses route clears Mongo HWID + Redis session
+      const rHwid = await callJson('POST', `/api/licenses/${licId}/reset-hwid`, null, tokens.accessToken);
+      assert.equal(rHwid.status, 200);
+      assert.equal(appUserDoc.hwid, null);
+      assert.equal(redisSets.size, 0);
+      assert.equal(redisHashes.size, 0);
+
+      // 5) Bulk pause -> extend-time -> unpause synced across License and AppUser
+      const bPause = await callJson(
+        'POST',
+        '/api/licenses/bulk-action',
+        { applicationId: String(appId), licenseIds: [String(licId)], action: 'pause' },
+        tokens.accessToken
+      );
+      assert.equal(bPause.status, 200);
+      assert.equal(licenseDocs[0].paused, true);
+      assert.equal(appUserDoc.paused, true);
+      assert.ok(appUserDoc.pausedRemainingMs > 47 * 3600_000);
+
+      const bExtend = await callJson(
+        'POST',
+        '/api/licenses/bulk-action',
+        { applicationId: String(appId), licenseIds: [String(licId)], action: 'extend-time', payload: { days: 1, hours: 0 } },
+        tokens.accessToken
+      );
+      assert.equal(bExtend.status, 200);
+      assert.ok(appUserDoc.pausedRemainingMs > 71 * 3600_000);
+
+      const beforeUnpause = Date.now();
+      const bUnpause = await callJson(
+        'POST',
+        '/api/licenses/bulk-action',
+        { applicationId: String(appId), licenseIds: [String(licId)], action: 'unpause' },
+        tokens.accessToken
+      );
+      assert.equal(bUnpause.status, 200);
+      assert.equal(licenseDocs[0].paused, false);
+      assert.equal(appUserDoc.paused, false);
+      assert.ok(appUserDoc.expiryDate.getTime() >= beforeUnpause + 71 * 3600_000);
+    } finally {
+      server.close();
+      User.findById = orig.UserFindById;
+      User.updateOne = orig.UserUpdateOne;
+      Application.findById = orig.AppFindById;
+      AppUser.find = orig.AppUserFind;
+      AppUser.findById = orig.AppUserFindById;
+      AppUser.updateMany = orig.AppUserUpdateMany;
+      License.exists = orig.LicExists;
+      License.create = orig.LicCreate;
+      License.find = orig.LicFind;
+      License.countDocuments = orig.LicCount;
+      License.findById = orig.LicFindById;
+      License.updateMany = orig.LicUpdateMany;
+      Session.deleteMany = orig.SessDeleteMany;
+      redisCfg.getRedisClient = orig.GetRedisClient;
     }
   });
 });

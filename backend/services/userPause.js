@@ -67,13 +67,20 @@ async function pauseUsers(users, redis = getSafeRedis(), nowMs = Date.now()) {
   const blockExpiry = new Date(nowMs - 1000);
 
   await Promise.all(
-    unpaused.map((u) => {
+    unpaused.map(async (u) => {
+      const appId = u.applicationId?._id || u.applicationId;
       u.paused = true;
       u.pausedAt = pausedAt;
       u.pausedRemainingMs = computePausedRemainingMs(u.expiryDate, nowMs);
       u.pausedExpiry = u.expiryDate || null;
       u.expiryDate = blockExpiry;
-      return u.save();
+      await u.save();
+      if (typeof License.updateMany === 'function') {
+        await License.updateMany(
+          { usedBy: u._id, applicationId: appId },
+          { $set: { paused: true } }
+        );
+      }
     })
   );
 
@@ -106,7 +113,7 @@ async function unpauseUsers(users, nowMs = Date.now()) {
       if (typeof License.updateMany === 'function') {
         await License.updateMany(
           { usedBy: u._id, applicationId: appId },
-          { $set: { expiryDate: restoredExpiry } }
+          { $set: { paused: false, expiryDate: restoredExpiry } }
         );
       }
     })

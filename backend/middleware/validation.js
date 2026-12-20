@@ -80,7 +80,7 @@ const schemas = {
       then: Joi.required(),
       otherwise: Joi.forbidden()
     }),
-    count: Joi.number().min(1).max(100).default(1)
+    count: Joi.number().min(1).max(10).default(1)
   }),
 
   clientInit: Joi.object({

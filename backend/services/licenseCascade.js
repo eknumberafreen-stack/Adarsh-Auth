@@ -52,7 +52,7 @@ const syncAppUserCount = async (appId) => {
 const cascadeLicenseAction = async (licenses, action, options = {}) => {
   const usedByIds = [...new Set(
     (licenses || [])
-      .map((license) => (license && license.usedBy ? String(license.usedBy) : null))
+      .map((license) => (license && license.usedBy ? String(license.usedBy._id || license.usedBy) : null))
       .filter(Boolean)
   )];
 
@@ -101,6 +101,61 @@ const cascadeLicenseAction = async (licenses, action, options = {}) => {
     case 'unpause':
       await unpauseUsers(users);
       break;
+
+    case 'reset-hwid':
+      await AppUser.updateMany(
+        { _id: { $in: userIds } },
+        { $set: { hwid: null }, $inc: { hwidResetCount: 1 } }
+      );
+      await killUserSessions(redis, users);
+      break;
+
+    case 'force-close':
+      if (redis) {
+        for (const user of users) {
+          const userKey = `user_sessions:${user._id}:${user.applicationId}`;
+          const tokens = await redis.sMembers(userKey);
+          for (const token of tokens || []) {
+            await redis.hSet(`sess:${token}`, 'forceClose', 'true').catch(() => {});
+          }
+        }
+      }
+      break;
+
+    case 'extend-time': {
+      const addMs = Number(options.addMs) || 0;
+      const makeLifetime = Boolean(options.makeLifetime);
+      const now = Date.now();
+      for (const u of users) {
+        if (u.paused) {
+          const isLifetimePaused = u.pausedRemainingMs === null && !u.pausedExpiry;
+          if (isLifetimePaused) continue;
+          if (makeLifetime) {
+            u.pausedRemainingMs = null;
+            u.pausedExpiry = null;
+          } else {
+            const currentRemainingMs =
+              typeof u.pausedRemainingMs === 'number' && Number.isFinite(u.pausedRemainingMs)
+                ? Math.max(0, u.pausedRemainingMs)
+                : Math.max(0, (u.pausedExpiry ? new Date(u.pausedExpiry).getTime() : now) - now);
+            const nextRemainingMs = currentRemainingMs + addMs;
+            u.pausedRemainingMs = nextRemainingMs;
+            u.pausedExpiry = new Date(now + nextRemainingMs);
+          }
+          await u.save();
+          continue;
+        }
+        if (u.expiryDate === null) continue;
+        if (makeLifetime) {
+          u.expiryDate = null;
+        } else {
+          const base = Math.max(new Date(u.expiryDate).getTime(), now);
+          u.expiryDate = new Date(base + addMs);
+        }
+        await u.save();
+      }
+      break;
+    }
 
     default:
       return { affectedUsers: 0 };
