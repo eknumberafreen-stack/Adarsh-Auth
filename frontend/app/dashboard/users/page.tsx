@@ -112,7 +112,7 @@ function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onRes
         <div
           ref={menuRef}
           role="menu"
-          className="fixed w-52 overflow-y-auto bg-[#11131d]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] p-1.5 space-y-0.5"
+          className={`fixed w-52 overflow-y-auto bg-[#11131d]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] p-1.5 space-y-0.5 ${menuPos.bottom !== undefined ? 'animate-menu-in-up' : 'animate-menu-in'}`}
           style={{
             top: menuPos.top,
             bottom: menuPos.bottom,
@@ -1471,7 +1471,7 @@ export default function Users() {
       {/* ── Floating Mass-Action Bar ───────────────────────────────────────── */}
       {effectiveSelectedCount > 0 && (
         <div className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 lg:left-[calc(50%+145px)] z-40 w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-4xl">
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 rounded-2xl border border-indigo-500/35 bg-[#0c0e18]/95 backdrop-blur-2xl px-3.5 py-3 sm:px-4 max-h-[45vh] overflow-y-auto shadow-[0_20px_60px_rgba(0,0,0,0.9),0_0_30px_rgba(99,102,241,0.2)]">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 rounded-2xl border border-indigo-500/35 bg-[#0c0e18]/95 backdrop-blur-2xl px-3.5 py-3 sm:px-4 max-h-[45vh] overflow-y-auto shadow-[0_20px_60px_rgba(0,0,0,0.9),0_0_30px_rgba(99,102,241,0.2)] animate-bulk-in">
             <div className="flex items-center justify-between sm:justify-start gap-2.5">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/20 border border-indigo-500/35 text-indigo-300">
@@ -1636,7 +1636,7 @@ export default function Users() {
 
       {/* ── Bulk Extend Time Modal ────────────────────────────────────────── */}
       {showExtendModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card max-w-md w-full">
             <div className="flex justify-between items-center mb-4">
               <div className="flex items-center gap-2.5">
@@ -1702,7 +1702,7 @@ export default function Users() {
 
       {/* ── Create User Modal ─────────────────────────────────────────── */}
       {showCreateModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card max-w-md w-full">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-xl font-bold">Create User</h2>
@@ -1769,7 +1769,7 @@ export default function Users() {
 
       {/* ── Edit User Modal ───────────────────────────────────────────── */}
       {showEditModal && editTarget && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card max-w-md w-full">
             <div className="flex justify-between items-center mb-4">
               <div>
@@ -1830,7 +1830,7 @@ export default function Users() {
 
       {/* ── Full Ban Modal (Single or Bulk) ──────────────────────────────── */}
       {showBanModal && (banTarget || isBulkBanMode) && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card w-full max-w-md">
             <div className="flex justify-between items-start mb-5">
               <div>
@@ -1922,7 +1922,7 @@ export default function Users() {
 
       {/* ── IP Bans Manager Modal ───────────────────────────────────────── */}
       {showIpBansModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card w-full max-w-lg">
             <div className="flex items-start justify-between mb-5">
               <div className="flex items-center gap-2.5">

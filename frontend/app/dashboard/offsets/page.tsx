@@ -375,8 +375,8 @@ export default function OffsetsPage() {
       </section>
 
       {showImport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-          <div className="premium-card-indigo w-full max-w-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto rounded-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md animate-modal-backdrop">
+          <div className="premium-card-indigo w-full max-w-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto rounded-2xl animate-modal-in">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-xl font-bold text-white">Import C# Source</h3>
               <button onClick={() => setShowImport(false)} className="text-slate-400 hover:text-white">
@@ -605,8 +605,8 @@ export default function OffsetsPage() {
       )}
 
       {showReset && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-          <div className="premium-card-indigo w-full max-w-sm text-center p-6 rounded-3xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md animate-modal-backdrop">
+          <div className="premium-card-indigo w-full max-w-sm text-center p-6 rounded-3xl animate-modal-in">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/20 text-3xl shadow-[0_0_15px_rgba(239,68,68,0.1)]">🗑️</div>
             <h3 className="text-xl font-bold text-white mb-2">Reset All Values?</h3>
             <p className="text-sm text-slate-400 mb-6 leading-relaxed">

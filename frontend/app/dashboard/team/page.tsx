@@ -453,8 +453,8 @@ export default function TeamPage() {
 
       {/* ── Add Member Modal ────────────────────────────────────────────── */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
-          <div className="card max-w-md w-full border border-white/10 bg-[#0f1015] p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-sm animate-modal-backdrop">
+          <div className="card max-w-md w-full border border-white/10 bg-[#0f1015] p-5 sm:p-6 max-h-[90vh] overflow-y-auto animate-modal-in">
             <div className="flex justify-between items-center mb-6">
               <h2 className="text-xl font-bold">Invite Team Member</h2>
               <button onClick={() => setShowAddModal(false)} className="text-gray-400 hover:text-white"><XMarkIcon className="w-5 h-5" /></button>
@@ -547,8 +547,8 @@ export default function TeamPage() {
 
       {/* ── Edit Member Modal ───────────────────────────────────────────── */}
       {showEditModal && editTarget && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
-          <div className="card max-w-md w-full border border-white/10 bg-[#0f1015] p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-sm animate-modal-backdrop">
+          <div className="card max-w-md w-full border border-white/10 bg-[#0f1015] p-5 sm:p-6 max-h-[90vh] overflow-y-auto animate-modal-in">
             <div className="flex justify-between items-center mb-6">
               <div>
                 <h2 className="text-xl font-bold">Edit Team Member</h2>

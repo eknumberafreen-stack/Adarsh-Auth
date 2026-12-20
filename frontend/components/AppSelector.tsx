@@ -102,13 +102,13 @@ export default function AppSelector() {
           {applications.length}
         </span>
 
-        <ChevronUpDownIcon className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-white transition-colors" />
+        <ChevronUpDownIcon className={`h-4 w-4 shrink-0 text-slate-400 group-hover:text-white transition-transform duration-200 ${open ? 'rotate-180 text-indigo-300' : ''}`} />
       </button>
 
       {open && (
         <div
           role="listbox"
-          className="absolute left-0 sm:left-auto sm:right-0 lg:left-0 top-[calc(100%+8px)] w-full sm:w-[350px] max-w-[calc(100vw-2rem)] rounded-2xl border border-white/15 bg-[#0b0d16] backdrop-blur-2xl shadow-[0_24px_70px_rgba(0,0,0,0.92),0_0_30px_rgba(99,102,241,0.16)] overflow-hidden"
+          className="absolute left-0 sm:left-auto sm:right-0 lg:left-0 top-[calc(100%+8px)] w-full sm:w-[350px] max-w-[calc(100vw-2rem)] rounded-2xl border border-white/15 bg-[#0b0d16] backdrop-blur-2xl shadow-[0_24px_70px_rgba(0,0,0,0.92),0_0_30px_rgba(99,102,241,0.16)] overflow-hidden animate-menu-in"
         >
           {/* Search Input */}
           <div className="p-3 border-b border-white/[0.06] bg-white/[0.015]">

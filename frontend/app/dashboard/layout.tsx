@@ -291,7 +291,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <DashboardBackdrop />
 
       <div className="relative z-10 flex min-h-screen">
-        {mobileOpen && <div className="fixed inset-0 z-30 bg-slate-950/70 backdrop-blur-sm lg:hidden" onClick={() => setMobileOpen(false)} />}
+        {mobileOpen && <div className="fixed inset-0 z-30 bg-slate-950/70 backdrop-blur-sm animate-modal-backdrop lg:hidden" onClick={() => setMobileOpen(false)} />}
 
         <aside
           className={`fixed inset-y-0 left-0 z-40 flex w-[280px] flex-col border-r border-white/[0.06] aside-glass transition-transform duration-300 lg:translate-x-0 ${
@@ -361,7 +361,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                           href={item.href}
                           prefetch={true}
                           key={item.name}
-                          className={`nav-glow-item flex w-full items-center gap-3.5 rounded-xl px-4 py-3 text-sm transition-colors duration-150 relative ${
+                          className={`nav-glow-item flex w-full items-center gap-3.5 rounded-xl px-4 py-3 text-sm transition-all duration-150 active:scale-[0.98] relative ${
                             active
                               ? 'active-item border border-indigo-500/20 bg-indigo-500/10 text-indigo-100 shadow-[0_4px_20px_rgba(99,102,241,0.08)] font-semibold'
                               : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.03] font-medium'
@@ -429,7 +429,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </header>
 
-          <main key={pathname} className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <main key={pathname} className="flex-1 px-4 py-6 sm:px-6 lg:px-8 animate-page-enter">
             {children}
           </main>
 

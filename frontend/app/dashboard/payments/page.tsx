@@ -290,8 +290,8 @@ export default function PaymentsAdminPage() {
 
       {/* Reject Modal */}
       {rejectModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-[#0e0e1a] border border-white/[0.08] rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto w-full max-w-md space-y-4">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-modal-backdrop">
+          <div className="bg-[#0e0e1a] border border-white/[0.08] rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto w-full max-w-md space-y-4 animate-modal-in">
             <h3 className="text-lg font-bold text-white">Reject Payment</h3>
             <p className="text-sm text-gray-400">Provide a reason for rejection (optional but recommended):</p>
             <textarea

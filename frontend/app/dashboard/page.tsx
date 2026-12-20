@@ -24,12 +24,12 @@ import {
 } from '@heroicons/react/24/outline'
 
 const fadeUp = {
-  initial: { opacity: 0, y: 18 },
+  initial: { opacity: 0, y: 10 },
   animate: { opacity: 1, y: 0 },
 }
 
 const stagger = {
-  animate: { transition: { staggerChildren: 0.08 } },
+  animate: { transition: { staggerChildren: 0.035 } },
 }
 
 function LiveClock() {
@@ -238,9 +238,9 @@ export default function Dashboard() {
 
       {/* ── Hero Welcome Banner ── */}
       <motion.section
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
+        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
         className="relative overflow-hidden rounded-3xl border border-white/[0.06] premium-hero p-8 md:p-10 shadow-[0_25px_60px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.03)]"
       >
         <div className="relative z-10 flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
@@ -251,9 +251,9 @@ export default function Dashboard() {
             </div>
             
             <motion.h1
-              initial={{ opacity: 0, x: -10 }}
+              initial={{ opacity: 0, x: -8 }}
               animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: 0.2 }}
+              transition={{ delay: 0.05, duration: 0.22 }}
               className="mt-3.5 text-3xl font-black text-white md:text-4xl tracking-tight"
             >
               <span className="text-slate-400 font-semibold text-lg block mb-0.5">{getGreeting()},</span>
@@ -262,7 +262,7 @@ export default function Dashboard() {
             <motion.p
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ delay: 0.3 }}
+              transition={{ delay: 0.1, duration: 0.22 }}
               className="mt-3.5 max-w-lg text-sm leading-relaxed text-slate-400/90 font-medium"
             >
               Welcome to your Adarsh Auth control center. Monitor your applications, manage users and licenses, and track live sessions — all from one unified dashboard.

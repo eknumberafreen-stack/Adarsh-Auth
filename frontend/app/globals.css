@@ -80,19 +80,19 @@
 
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all duration-200 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
 
   .btn-primary {
-    @apply border border-indigo-400/25 bg-gradient-to-r from-indigo-600 to-indigo-500 text-white shadow-lg shadow-indigo-950/40 hover:-translate-y-0.5 hover:shadow-indigo-900/50;
+    @apply border border-indigo-400/25 bg-gradient-to-r from-indigo-600 to-indigo-500 text-white shadow-lg shadow-indigo-950/40 hover:-translate-y-0.5 hover:shadow-indigo-900/55 hover:brightness-110;
   }
 
   .btn-secondary {
-    @apply border border-white/10 bg-white/[0.04] text-slate-100 hover:border-white/20 hover:bg-white/[0.08];
+    @apply border border-white/10 bg-white/[0.04] text-slate-100 hover:-translate-y-0.5 hover:border-white/20 hover:bg-white/[0.08];
   }
 
   .btn-danger {
-    @apply border border-rose-400/30 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25;
+    @apply border border-rose-400/30 bg-rose-500/15 text-rose-200 hover:-translate-y-0.5 hover:bg-rose-500/25;
   }
 
   .input {
@@ -108,7 +108,7 @@
   }
 
   .modal-card {
-    @apply rounded-2xl sm:rounded-3xl border border-white/20 bg-[#111118]/95 p-5 sm:p-8 max-h-[90vh] overflow-y-auto backdrop-blur-2xl shadow-[0_0_80px_-20px_rgba(99,102,241,0.3)];
+    @apply rounded-2xl sm:rounded-3xl border border-white/20 bg-[#111118]/95 p-5 sm:p-8 max-h-[90vh] overflow-y-auto backdrop-blur-2xl shadow-[0_0_80px_-20px_rgba(99,102,241,0.3)] animate-modal-in;
   }
 
   .surface-panel {
@@ -183,6 +183,133 @@
 @layer utilities {
   .text-balance {
     text-wrap: balance;
+  }
+
+  .animate-page-enter {
+    animation: page-enter 0.28s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  .animate-modal-backdrop {
+    animation: modal-backdrop-in 0.18s ease-out backwards;
+  }
+
+  .animate-modal-in {
+    animation: modal-pop-in 0.26s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  .animate-menu-in {
+    transform-origin: top right;
+    animation: menu-pop-down 0.17s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  .animate-menu-in-up {
+    transform-origin: bottom right;
+    animation: menu-pop-up 0.17s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  .animate-bulk-in {
+    animation: bulk-slide-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  .animate-row-in {
+    animation: row-fade-up 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .animate-in.fade-in {
+    animation: modal-backdrop-in 0.2s ease-out backwards;
+  }
+
+  .animate-in.zoom-in-95 {
+    animation: modal-pop-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  .press-scale {
+    @apply transition-transform duration-150 active:scale-95;
+  }
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes modal-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modal-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes menu-pop-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes menu-pop-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bulk-slide-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes row-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-enter,
+  .animate-modal-backdrop,
+  .animate-modal-in,
+  .animate-menu-in,
+  .animate-menu-in-up,
+  .animate-bulk-in,
+  .animate-row-in,
+  .animate-in.fade-in,
+  .animate-in.zoom-in-95 {
+    animation: none !important;
   }
 }
 

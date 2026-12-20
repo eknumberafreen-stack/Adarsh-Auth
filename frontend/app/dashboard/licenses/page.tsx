@@ -95,7 +95,7 @@ function LicenseMenu({ license, onEdit, onPause, onResetHwid, onForceClose, onRe
         <div
           ref={menuRef}
           role="menu"
-          className="fixed w-48 overflow-y-auto bg-[#1a1a24] border border-white/15 rounded-xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] py-1"
+          className={`fixed w-48 overflow-y-auto bg-[#1a1a24] border border-white/15 rounded-xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] py-1 ${menuPos.bottom !== undefined ? 'animate-menu-in-up' : 'animate-menu-in'}`}
           style={{
             top: menuPos.top,
             bottom: menuPos.bottom,
@@ -700,7 +700,7 @@ export default function Licenses() {
 
               <button
                 onClick={() => setShowGenerateModal(true)}
-                className="h-10 px-4 sm:px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
+                className="h-10 px-4 sm:px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] hover:-translate-y-0.5 active:scale-95 transition-all duration-150 flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
                 disabled={!selectedApp?._id}
               >
                 <PlusIcon className="w-4 h-4 shrink-0" /> Generate Licenses
@@ -728,7 +728,7 @@ export default function Licenses() {
                   key={tab.id}
                   type="button"
                   onClick={() => setStatusFilter(tab.id)}
-                  className={`px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold uppercase tracking-wider border transition-all ${
+                  className={`px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold uppercase tracking-wider border transition-all duration-150 active:scale-95 ${
                     active
                       ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-200 shadow-[0_0_15px_rgba(99,102,241,0.15)]'
                       : 'bg-white/[0.02] border-white/[0.06] text-slate-400 hover:text-white hover:bg-white/[0.05]'
@@ -1066,7 +1066,7 @@ export default function Licenses() {
           {/* Bulk Controls Panel (outside blur/overflow card so fixed stays pinned to viewport) */}
           {effectiveSelectedCount > 0 && (
             <div className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 lg:left-[calc(50%+145px)] w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-4xl z-[999]">
-              <div className="bg-[#101018]/95 backdrop-blur-xl border border-primary-500/30 px-3.5 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-2xl flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 max-h-[45vh] overflow-y-auto">
+              <div className="bg-[#101018]/95 backdrop-blur-xl border border-primary-500/30 px-3.5 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-2xl flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 max-h-[45vh] overflow-y-auto animate-bulk-in">
                 <div className="flex items-center justify-between sm:justify-start gap-3">
                   <div className="text-xs sm:text-sm font-semibold text-gray-300">
                     Selected: <span className="text-primary-400 font-mono">{effectiveSelectedCount}</span> key(s)
@@ -1148,7 +1148,7 @@ export default function Licenses() {
 
       {/* ── Bulk Extend Time Modal ────────────────────────────────────────── */}
       {showExtendModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card max-w-md w-full">
             <div className="flex justify-between items-center mb-4">
               <div className="flex items-center gap-2.5">
@@ -1190,7 +1190,7 @@ export default function Licenses() {
 
       {/* ── Generated Batch Keys Result Modal ─────────────────────────────── */}
       {generatedKeysModal.length > 0 && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card max-w-md w-full">
             <div className="flex justify-between items-center mb-3">
               <div className="flex items-center gap-2.5">
@@ -1249,7 +1249,7 @@ export default function Licenses() {
 
       {/* ── Generate Modal ────────────────────────────────────────────── */}
       {showGenerateModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card max-w-md w-full">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-xl font-bold">Generate Licenses</h2>
@@ -1329,7 +1329,7 @@ export default function Licenses() {
 
       {/* ── Edit Modal ────────────────────────────────────────────────── */}
       {showEditModal && editTarget && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card max-w-md w-full">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-xl font-bold">Edit License</h2>
@@ -1379,8 +1379,8 @@ export default function Licenses() {
 
       {/* ── Blacklist Modal ───────────────────────────────────────────── */}
       {showBlacklistModal && blacklistTarget && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-md bg-[#13131a] border border-dark-border rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto shadow-2xl">
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 animate-modal-backdrop">
+          <div className="w-full max-w-md bg-[#13131a] border border-dark-border rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto shadow-2xl animate-modal-in">
             <div className="flex justify-between items-start mb-5">
               <div>
                 <div className="flex items-center gap-2 mb-1">

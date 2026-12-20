@@ -334,7 +334,7 @@ export default function Developers() {
                             <div
                               ref={dropdownRef}
                               onClick={(e) => e.stopPropagation()}
-                              className="fixed z-[9999] min-w-[160px] overflow-y-auto rounded-xl border border-white/[0.12] bg-[#1a1a2e] shadow-2xl py-1"
+                              className={`fixed z-[9999] min-w-[160px] overflow-y-auto rounded-xl border border-white/[0.12] bg-[#1a1a2e] shadow-2xl py-1 ${dropdownPos.bottom !== undefined ? 'animate-menu-in-up' : 'animate-menu-in'}`}
                               style={{ top: dropdownPos.top, bottom: dropdownPos.bottom, right: dropdownPos.right, maxHeight: dropdownPos.maxHeight }}
                             >
                               {plans.map((plan) => {
