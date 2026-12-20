@@ -3,7 +3,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { useAuthStore, useAppStore } from '@/lib/store'
-import api, { clearStoredAuth, refreshAccessToken } from '@/lib/api'
+import api, {
+  clearStoredAuth,
+  ensureFreshAccessToken,
+  isRefreshAuthRejection,
+  refreshAccessToken,
+} from '@/lib/api'
 import { motion, AnimatePresence } from 'framer-motion'
 import toast from 'react-hot-toast'
 import ParticleField from '@/components/ParticleField'
@@ -135,8 +140,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             setCheckingSession(false)
             return
           }
-        } catch {
-          clearStoredAuth()
+        } catch (err) {
+          if (isRefreshAuthRejection(err)) {
+            clearStoredAuth()
+          } else if (active) {
+            // Keep session intact during transient network/server hiccups
+            setCheckingSession(false)
+            return
+          }
         }
       }
 
@@ -197,13 +208,38 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [accessToken, hasHydrated, setApplications, setSelectedApp, setLoadingApplications])
 
+  // Keep dashboard session alive silently when returning from another tab or staying idle
+  useEffect(() => {
+    if (!hasHydrated || !refreshToken) return
+
+    const keepAlive = () => {
+      void ensureFreshAccessToken()
+    }
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        keepAlive()
+      }
+    }
+
+    const interval = setInterval(keepAlive, 10 * 60 * 1000)
+    document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('focus', keepAlive)
+
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('focus', keepAlive)
+    }
+  }, [hasHydrated, refreshToken])
+
   useEffect(() => {
     setMobileOpen(false)
   }, [pathname])
 
   const handleLogout = async () => {
     try {
-      await api.post('/auth/logout')
+      await api.post('/auth/logout', { refreshToken })
     } catch {}
     logout()
     toast.success('Logged out')
@@ -214,7 +250,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return <div className="min-h-screen bg-[#07070a]" />
   }
 
-  if (!accessToken) {
+  if (!accessToken && !refreshToken) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#07070a] text-slate-400">
         Redirecting...

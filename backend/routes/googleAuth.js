@@ -8,6 +8,7 @@ const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const jwt    = require('jsonwebtoken');
 const User   = require('../models/User');
 const SubscriptionPlan = require('../models/SubscriptionPlan');
+const { issueDashboardTokens } = require('../utils/dashboardTokens');
 
 const router = express.Router();
 
@@ -243,17 +244,9 @@ router.get('/callback', async (req, res, next) => {
     }
 
     try {
-      const accessToken = jwt.sign(
-        { userId: user._id, email: user.email },
-        process.env.JWT_ACCESS_SECRET,
-        { expiresIn: process.env.JWT_ACCESS_EXPIRY || '15m' }
-      );
-
-      const refreshToken = jwt.sign(
-        { userId: user._id },
-        process.env.JWT_REFRESH_SECRET,
-        { expiresIn: process.env.JWT_REFRESH_EXPIRY || '7d' }
-      );
+      const { accessToken, refreshToken } = await issueDashboardTokens(user, {
+        payloadExtra: { email: user.email }
+      });
 
       // Cache the result in Redis for 30 seconds and clean up the lock
       try {

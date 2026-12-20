@@ -15,7 +15,7 @@ import {
   SparklesIcon,
   CheckCircleIcon
 } from '@heroicons/react/24/outline'
-import api, { clearStoredAuth, refreshAccessToken } from '@/lib/api'
+import api, { clearStoredAuth, isRefreshAuthRejection, refreshAccessToken } from '@/lib/api'
 import { useAuthStore } from '@/lib/store'
 import toast from 'react-hot-toast'
 import ParticleField from '@/components/ParticleField'
@@ -82,8 +82,10 @@ export default function Login() {
             router.replace('/dashboard')
             return
           }
-        } catch {
-          clearStoredAuth()
+        } catch (err) {
+          if (isRefreshAuthRejection(err)) {
+            clearStoredAuth()
+          }
         }
       }
 

@@ -14,29 +14,14 @@
 const AppUser = require('../models/AppUser');
 const Session = require('../models/Session');
 const Application = require('../models/Application');
+const {
+  getSafeRedis,
+  clearUserRedisSessions,
+  pauseUsers,
+  unpauseUsers,
+} = require('./userPause');
 
-const getSafeRedis = () => {
-  try {
-    const { getRedisClient } = require('../config/redis');
-    return getRedisClient();
-  } catch {
-    return null;
-  }
-};
-
-const clearRedisSessions = async (redis, userId, appId) => {
-  if (!redis || !userId || !appId) return;
-  try {
-    const userKey = `user_sessions:${userId}:${appId}`;
-    const tokens = await redis.sMembers(userKey);
-    if (tokens && tokens.length > 0) {
-      await Promise.all(tokens.map((token) => redis.del(`sess:${token}`).catch(() => {})));
-    }
-    await redis.del(userKey);
-  } catch (err) {
-    console.warn('[licenseCascade] Redis warning during session cleanup:', err.message);
-  }
-};
+const clearRedisSessions = clearUserRedisSessions;
 
 const killUserSessions = async (redis, users) => {
   if (!users.length) return;
@@ -110,26 +95,11 @@ const cascadeLicenseAction = async (licenses, action, options = {}) => {
       break;
 
     case 'pause':
-      for (const user of users) {
-        if (!user.paused) {
-          user.paused = true;
-          user.pausedExpiry = user.expiryDate; // Backup the real expiry
-          user.expiryDate = new Date(Date.now() - 1000); // Forces blocking
-          await user.save();
-        }
-      }
-      await killUserSessions(redis, users);
+      await pauseUsers(users, redis);
       break;
 
     case 'unpause':
-      for (const user of users) {
-        if (user.paused) {
-          user.paused = false;
-          user.expiryDate = user.pausedExpiry; // Restore the real expiry
-          user.pausedExpiry = null;
-          await user.save();
-        }
-      }
+      await unpauseUsers(users);
       break;
 
     default:

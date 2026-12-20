@@ -12,33 +12,17 @@ const { asyncHandler } = require('../middleware/errorHandler');
 const { getRedisClient } = require('../config/redis');
 const { checkPlanLimit } = require('../middleware/planLimit');
 const { isProtectedProxyOrPrivateIp, normalizeIp } = require('../utils/ip');
+const {
+  getSafeRedis,
+  clearUserRedisSessions,
+  pauseUsers,
+  unpauseUsers,
+} = require('../services/userPause');
 
 const router = express.Router();
 router.use(verifyToken);
 
 const escapeRegex = (str = '') => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-const getSafeRedis = () => {
-  try {
-    return getRedisClient();
-  } catch {
-    return null;
-  }
-};
-
-const clearUserRedisSessions = async (redis, userId, appId) => {
-  if (!redis || !userId || !appId) return;
-  try {
-    const userKey = `user_sessions:${userId}:${appId}`;
-    const tokens = await redis.sMembers(userKey);
-    if (tokens && tokens.length > 0) {
-      await Promise.all(tokens.map((token) => redis.del(`sess:${token}`).catch(() => {})));
-    }
-    await redis.del(userKey);
-  } catch (err) {
-    console.warn('[user] Redis warning during session cleanup:', err.message);
-  }
-};
 
 // Shared user filter builder so paginated list and bulk operations match identically
 const buildUserFilter = (applicationId, { search = '', status = 'all' } = {}) => {
@@ -239,32 +223,14 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
 
   switch (action) {
     case 'pause': {
-      const unpaused = targetUsers.filter(u => !u.paused);
-      const nowMinusOne = new Date(Date.now() - 1000);
-      await Promise.all(unpaused.map(u => {
-        u.paused = true;
-        u.pausedExpiry = u.expiryDate;
-        u.expiryDate = nowMinusOne;
-        return u.save();
-      }));
-      if (unpaused.length > 0) {
-        await Session.deleteMany({ userId: { $in: unpaused.map(u => u._id) } });
-      }
-      affected = unpaused.length;
-      extra = { skippedAlreadyPaused: targetUsers.length - unpaused.length };
+      affected = await pauseUsers(targetUsers, redis);
+      extra = { skippedAlreadyPaused: targetUsers.length - affected };
       break;
     }
 
     case 'unpause': {
-      const paused = targetUsers.filter(u => u.paused);
-      await Promise.all(paused.map(u => {
-        u.paused = false;
-        u.expiryDate = u.pausedExpiry;
-        u.pausedExpiry = null;
-        return u.save();
-      }));
-      affected = paused.length;
-      extra = { skippedNotPaused: targetUsers.length - paused.length };
+      affected = await unpauseUsers(targetUsers);
+      extra = { skippedNotPaused: targetUsers.length - affected };
       break;
     }
 
@@ -440,16 +406,38 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
       const now = Date.now();
 
       for (const u of targetUsers) {
-        const expiryField = u.paused ? 'pausedExpiry' : 'expiryDate';
-        if (u[expiryField] === null) {
+        if (u.paused) {
+          const isLifetimePaused = u.pausedRemainingMs === null && !u.pausedExpiry;
+          if (isLifetimePaused) {
+            skippedLifetime++;
+            continue;
+          }
+          if (makeLifetime) {
+            u.pausedRemainingMs = null;
+            u.pausedExpiry = null;
+          } else {
+            const currentRemainingMs =
+              typeof u.pausedRemainingMs === 'number' && Number.isFinite(u.pausedRemainingMs)
+                ? Math.max(0, u.pausedRemainingMs)
+                : Math.max(0, (u.pausedExpiry ? new Date(u.pausedExpiry).getTime() : now) - now);
+            const nextRemainingMs = currentRemainingMs + addMs;
+            u.pausedRemainingMs = nextRemainingMs;
+            u.pausedExpiry = new Date(now + nextRemainingMs);
+          }
+          await u.save();
+          updated++;
+          continue;
+        }
+
+        if (u.expiryDate === null) {
           skippedLifetime++;
           continue;
         }
         if (makeLifetime) {
-          u[expiryField] = null;
+          u.expiryDate = null;
         } else {
-          const base = Math.max(new Date(u[expiryField]).getTime(), now);
-          u[expiryField] = new Date(base + addMs);
+          const base = Math.max(new Date(u.expiryDate).getTime(), now);
+          u.expiryDate = new Date(base + addMs);
         }
         await u.save();
         updated++;
@@ -712,7 +700,15 @@ router.patch('/:id/edit', asyncHandler(async (req, res) => {
   if (username) user.username = username;
   if (email !== undefined) user.email = email || null;
   if (subscription) user.subscription = subscription;
-  if (expiryDate !== undefined) user.expiryDate = expiryDate ? new Date(expiryDate) : null;
+  if (expiryDate !== undefined) {
+    const nextExpiry = expiryDate ? new Date(expiryDate) : null;
+    if (user.paused) {
+      user.pausedExpiry = nextExpiry;
+      user.pausedRemainingMs = nextExpiry ? Math.max(0, nextExpiry.getTime() - Date.now()) : null;
+    } else {
+      user.expiryDate = nextExpiry;
+    }
+  }
   if (hwidAffected !== undefined) user.hwidAffected = hwidAffected;
   await user.save();
   res.json({ message: 'User updated', user });
@@ -726,14 +722,8 @@ router.patch('/:id/pause', asyncHandler(async (req, res) => {
   const hasAccess = await verifyUserActionAccess(req, res, user, 'manage_users');
   if (!hasAccess) return res.status(403).json({ error: 'Access denied: You need manage_users permission.' });
 
-  if (!user.paused) {
-    user.paused = true;
-    user.pausedExpiry = user.expiryDate; // Store the actual date
-    user.expiryDate = new Date(Date.now() - 1000); // Set to expired for blocking
-    await user.save();
-  }
-  await Session.deleteMany({ userId: user._id });
-  res.json({ message: 'User paused' });
+  await pauseUsers([user], getSafeRedis());
+  res.json({ message: 'User paused', user });
 }));
 
 // ─── Unpause user ─────────────────────────────────────────────────────────────
@@ -744,13 +734,8 @@ router.patch('/:id/unpause', asyncHandler(async (req, res) => {
   const hasAccess = await verifyUserActionAccess(req, res, user, 'manage_users');
   if (!hasAccess) return res.status(403).json({ error: 'Access denied: You need manage_users permission.' });
 
-  if (user.paused) {
-    user.paused = false;
-    user.expiryDate = user.pausedExpiry; // Restore from backup
-    user.pausedExpiry = null; // Clear backup
-    await user.save();
-  }
-  res.json({ message: 'User unpaused' });
+  await unpauseUsers([user]);
+  res.json({ message: 'User unpaused', user });
 }));
 
 // ─── Unban user ───────────────────────────────────────────────────────────────

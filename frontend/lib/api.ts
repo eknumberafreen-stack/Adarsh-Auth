@@ -27,8 +27,21 @@ api.interceptors.request.use(
   }
 )
 
+function getStoredAccessToken(): string | null {
+  try {
+    return localStorage.getItem('accessToken') || useAuthStore.getState().accessToken || null
+  } catch {
+    return null
+  }
+}
+
 function getStoredRefreshToken(): string | null {
-  let refreshToken = localStorage.getItem('refreshToken')
+  let refreshToken: string | null = null
+  try {
+    refreshToken = localStorage.getItem('refreshToken')
+  } catch {
+    refreshToken = null
+  }
   if (refreshToken) return refreshToken
 
   try {
@@ -39,6 +52,26 @@ function getStoredRefreshToken(): string | null {
   } catch {
     return null
   }
+}
+
+export function getTokenExpiryMs(token: string | null): number | null {
+  if (!token) return null
+  try {
+    const [, payload] = token.split('.')
+    if (!payload) return null
+    const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
+    return typeof decoded?.exp === 'number' ? decoded.exp * 1000 : null
+  } catch {
+    return null
+  }
+}
+
+export function isRefreshAuthRejection(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const msg = (error as { message?: string }).message
+  if (msg === 'No refresh token') return true
+  const status = (error as { response?: { status?: number } }).response?.status
+  return status === 401 || status === 403
 }
 
 export function clearStoredAuth(): void {
@@ -52,29 +85,64 @@ export function clearStoredAuth(): void {
   })
 }
 
+let inFlightRefreshPromise: Promise<string> | null = null
+
 export async function refreshAccessToken(): Promise<string> {
+  if (inFlightRefreshPromise) {
+    return inFlightRefreshPromise
+  }
+
+  inFlightRefreshPromise = (async () => {
+    const refreshToken = getStoredRefreshToken()
+
+    if (!refreshToken) {
+      throw new Error('No refresh token')
+    }
+
+    const response = await axios.post(`${API_URL}/auth/refresh`, { refreshToken })
+    const { accessToken, refreshToken: nextRefreshToken } = response.data
+
+    localStorage.setItem('accessToken', accessToken)
+    if (nextRefreshToken) {
+      localStorage.setItem('refreshToken', nextRefreshToken)
+    }
+
+    useAuthStore.setState((state) => ({
+      user: state.user,
+      accessToken,
+      refreshToken: nextRefreshToken || refreshToken,
+      isAuthenticated: true,
+    }))
+
+    return accessToken
+  })().finally(() => {
+    inFlightRefreshPromise = null
+  })
+
+  return inFlightRefreshPromise
+}
+
+export async function ensureFreshAccessToken(minRemainingMs = 24 * 60 * 60 * 1000): Promise<string | null> {
   const refreshToken = getStoredRefreshToken()
+  const accessToken = getStoredAccessToken()
+  if (!refreshToken) return accessToken
 
-  if (!refreshToken) {
-    throw new Error('No refresh token')
+  const expMs = getTokenExpiryMs(accessToken)
+  if (accessToken && expMs !== null && expMs - Date.now() > minRemainingMs) {
+    return accessToken
   }
 
-  const response = await axios.post(`${API_URL}/auth/refresh`, { refreshToken })
-  const { accessToken, refreshToken: nextRefreshToken } = response.data
-
-  localStorage.setItem('accessToken', accessToken)
-  if (nextRefreshToken) {
-    localStorage.setItem('refreshToken', nextRefreshToken)
+  try {
+    return await refreshAccessToken()
+  } catch (err) {
+    if (isRefreshAuthRejection(err)) {
+      clearStoredAuth()
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/dashboard')) {
+        window.location.href = '/login'
+      }
+    }
+    return accessToken
   }
-
-  useAuthStore.setState((state) => ({
-    user: state.user,
-    accessToken,
-    refreshToken: nextRefreshToken || refreshToken,
-    isAuthenticated: true,
-  }))
-
-  return accessToken
 }
 
 /**
@@ -133,8 +201,10 @@ api.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${accessToken}`
         return api(originalRequest)
       } catch (refreshError) {
-        clearStoredAuth()
-        window.location.href = '/login'
+        if (isRefreshAuthRejection(refreshError)) {
+          clearStoredAuth()
+          window.location.href = '/login'
+        }
         return Promise.reject(refreshError)
       }
     }

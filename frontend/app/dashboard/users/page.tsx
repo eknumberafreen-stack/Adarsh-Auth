@@ -341,6 +341,29 @@ export default function Users() {
     return `${day}-${month}-${year}`
   }
 
+  const formatFrozenRemaining = (remainingMs: number) => {
+    if (!Number.isFinite(remainingMs) || remainingMs <= 0) return '0m left (Expired)'
+    const totalMinutes = Math.ceil(remainingMs / 60_000)
+    const days = Math.floor(totalMinutes / (60 * 24))
+    const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
+    const minutes = totalMinutes % 60
+    const parts: string[] = []
+    if (days > 0) parts.push(`${days}d`)
+    if (hours > 0) parts.push(`${hours}h`)
+    if (days === 0 && minutes > 0) parts.push(`${minutes}m`)
+    return `${parts.join(' ') || '1m'} left`
+  }
+
+  const getEffectiveExpiryForEdit = (user: any): Date | null => {
+    if (user.paused) {
+      if (typeof user.pausedRemainingMs === 'number' && Number.isFinite(user.pausedRemainingMs)) {
+        return new Date(Date.now() + Math.max(0, user.pausedRemainingMs))
+      }
+      return user.pausedExpiry ? new Date(user.pausedExpiry) : null
+    }
+    return user.expiryDate ? new Date(user.expiryDate) : null
+  }
+
   // Full Ban Modal (shared for single user OR bulk selection)
   const [showBanModal, setShowBanModal] = useState(false)
   const [banTarget, setBanTarget] = useState<any>(null)
@@ -678,14 +701,15 @@ export default function Users() {
   }
 
   const openEditModal = (user: any) => {
+    const effectiveExpiry = getEffectiveExpiryForEdit(user)
     setEditTarget(user)
     setEditData({
       username: user.username,
       email: user.email || '',
       subscription: user.subscription || 'default',
-      expiryDate: user.expiryDate ? new Date(user.expiryDate).toISOString().slice(0, 16) : '',
+      expiryDate: effectiveExpiry ? effectiveExpiry.toISOString().slice(0, 16) : '',
       hwidAffected: user.hwidAffected !== false,
-      isLifetime: !user.expiryDate
+      isLifetime: !effectiveExpiry
     })
     setShowEditModal(true)
   }
@@ -1152,9 +1176,26 @@ export default function Users() {
 
                             {/* Expiry */}
                             <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
-                              {user.paused
-                                ? formatToDDMMYYYY(user.pausedExpiry, 'Lifetime', true)
-                                : formatToDDMMYYYY(user.expiryDate, 'Lifetime', true)}
+                              {user.paused ? (
+                                typeof user.pausedRemainingMs === 'number' ? (
+                                  <span
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-200"
+                                    title={
+                                      user.pausedRemainingMs > 0
+                                        ? `Time frozen while paused. Unpausing right now sets expiry to ${formatToDDMMYYYY(new Date(Date.now() + user.pausedRemainingMs).toISOString(), 'Lifetime', true)}`
+                                        : 'Paused with 0m remaining'
+                                    }
+                                  >
+                                    Frozen · {formatFrozenRemaining(user.pausedRemainingMs)}
+                                  </span>
+                                ) : user.pausedRemainingMs === null && !user.pausedExpiry ? (
+                                  <span className="text-purple-200">Lifetime (Frozen)</span>
+                                ) : (
+                                  formatToDDMMYYYY(user.pausedExpiry, 'Lifetime', true)
+                                )
+                              ) : (
+                                formatToDDMMYYYY(user.expiryDate, 'Lifetime', true)
+                              )}
                             </td>
 
                             {/* Created By */}

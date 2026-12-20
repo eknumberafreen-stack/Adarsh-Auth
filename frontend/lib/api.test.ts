@@ -41,7 +41,7 @@ vi.mock('axios', () => {
 })
 
 // Import the pure helper functions after mocks are registered
-import { isPlanLimitError, showUpgradePrompt } from './api'
+import { isPlanLimitError, showUpgradePrompt, isRefreshAuthRejection, getTokenExpiryMs } from './api'
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -187,5 +187,29 @@ describe('api.ts – upgrade prompt helpers (Property 15)', () => {
 
     // Options should include the plan-limit-reached id
     expect(options).toMatchObject({ id: 'plan-limit-reached' })
+  })
+})
+
+describe('api.ts – session persistence helpers', () => {
+  it('isRefreshAuthRejection returns true only for 401/403 or missing refresh token', () => {
+    expect(isRefreshAuthRejection({ response: { status: 401 } })).toBe(true)
+    expect(isRefreshAuthRejection({ response: { status: 403 } })).toBe(true)
+    expect(isRefreshAuthRejection(new Error('No refresh token'))).toBe(true)
+
+    // Network outage / backend restart / rate-limit must never force logout
+    expect(isRefreshAuthRejection(new Error('Network Error'))).toBe(false)
+    expect(isRefreshAuthRejection({ response: { status: 500 } })).toBe(false)
+    expect(isRefreshAuthRejection({ response: { status: 502 } })).toBe(false)
+    expect(isRefreshAuthRejection({ response: { status: 503 } })).toBe(false)
+    expect(isRefreshAuthRejection({ response: { status: 429 } })).toBe(false)
+  })
+
+  it('getTokenExpiryMs parses exp claim in milliseconds', () => {
+    const expSeconds = 1900000000
+    const payload = Buffer.from(JSON.stringify({ exp: expSeconds })).toString('base64url')
+    const fakeJwt = `hdr.${payload}.sig`
+    expect(getTokenExpiryMs(fakeJwt)).toBe(expSeconds * 1000)
+    expect(getTokenExpiryMs('malformed')).toBeNull()
+    expect(getTokenExpiryMs(null)).toBeNull()
   })
 })

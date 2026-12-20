@@ -33,6 +33,8 @@ const appUserSchema = new mongoose.Schema({
 
   // Pause system (temporary block without ban)
   paused: { type: Boolean, default: false },
+  pausedAt: { type: Date, default: null },
+  pausedRemainingMs: { type: Number, default: null }, // Frozen remaining subscription duration (null = Lifetime)
   pausedExpiry: { type: Date, default: null }, // Backup of expiryDate when paused
 
   // Anomaly detection counters
