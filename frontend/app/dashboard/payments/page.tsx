@@ -140,7 +140,45 @@ export default function PaymentsAdminPage() {
         </div>
       ) : (
         <div className="bg-white/[0.02] border border-white/[0.06] rounded-2xl overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile & Tablet Payment Cards (< lg) */}
+          <div className="lg:hidden divide-y divide-white/[0.06] md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-4">
+            {payments.map((p) => {
+              const s = STATUS_STYLE[p.status]
+              const isLoading = actionLoading === p._id
+              return (
+                <div key={p._id} className="p-4 space-y-3 md:rounded-2xl md:border md:border-white/[0.07] md:bg-black/25">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-white font-semibold text-sm truncate">{p.userId?.username ? `@${p.userId.username}` : p.userId?.email}</p>
+                      {p.userId?.username && <p className="text-gray-500 text-xs truncate">{p.userId.email}</p>}
+                    </div>
+                    <span className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border ${s.bg} ${s.text} ${s.border}`}>
+                      {s.label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-white/[0.06] bg-black/30 p-3 text-xs">
+                    <div><p className="text-[10px] uppercase text-gray-500 font-bold">Plan</p><p className="text-indigo-300 font-semibold mt-0.5">{p.planId?.displayName}</p></div>
+                    <div><p className="text-[10px] uppercase text-gray-500 font-bold">Amount</p><p className="text-emerald-400 font-bold mt-0.5">{formatPrice(p.amount)}</p></div>
+                    <div className="col-span-2 min-w-0"><p className="text-[10px] uppercase text-gray-500 font-bold">Transaction ID</p><p className="font-mono text-gray-300 truncate mt-0.5">{p.transactionId}</p></div>
+                    <div><p className="text-[10px] uppercase text-gray-500 font-bold">Proof</p><div className="mt-0.5">{p.screenshotUrl === 'CASHFREE' ? <span className="text-indigo-300">Cashfree Auto</span> : p.screenshotUrl ? <a href={p.screenshotUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-400 underline">View</a> : '—'}</div></div>
+                    <div><p className="text-[10px] uppercase text-gray-500 font-bold">Date</p><p className="text-gray-400 mt-0.5">{new Date(p.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</p></div>
+                  </div>
+                  {p.status === 'pending' && (
+                    <div className="flex gap-2">
+                      <button onClick={() => approve(p._id)} disabled={isLoading} className="flex-1 flex items-center justify-center gap-1 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold disabled:opacity-50">
+                        <CheckCircleIcon className="w-4 h-4" /> Approve
+                      </button>
+                      <button onClick={() => { setRejectModal({ id: p._id }); setRejectReason('') }} disabled={isLoading} className="flex-1 flex items-center justify-center gap-1 py-2 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-semibold disabled:opacity-50">
+                        <XCircleIcon className="w-4 h-4" /> Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="hidden lg:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-white/[0.06]">
@@ -253,7 +291,7 @@ export default function PaymentsAdminPage() {
       {/* Reject Modal */}
       {rejectModal && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-[#0e0e1a] border border-white/[0.08] rounded-2xl p-6 w-full max-w-md space-y-4">
+          <div className="bg-[#0e0e1a] border border-white/[0.08] rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto w-full max-w-md space-y-4">
             <h3 className="text-lg font-bold text-white">Reject Payment</h3>
             <p className="text-sm text-gray-400">Provide a reason for rejection (optional but recommended):</p>
             <textarea

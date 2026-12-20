@@ -163,7 +163,56 @@ export default function Developers() {
         <div className="py-16 text-center text-gray-500">{search ? 'No developers found' : 'No accounts registered yet'}</div>
       ) : (
         <div className="overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.02]">
-          <div className="overflow-x-auto">
+          {/* Mobile & Tablet Developer Cards (< lg) */}
+          <div className="lg:hidden divide-y divide-white/[0.06] md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-4">
+            {filtered.map((dev) => {
+              const planName = dev.plan?.name ?? 'free'
+              const planDisplay = dev.plan?.displayName ?? 'Free'
+              const isAssigning = assigning[dev._id]
+              return (
+                <div key={dev._id} className="p-4 space-y-3 md:rounded-2xl md:border md:border-white/[0.07] md:bg-black/25">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-indigo-500/20 bg-indigo-600/20 text-xs font-bold text-indigo-300">
+                        {dev.email[0].toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-white truncate">{dev.email}</p>
+                        <p className="text-xs text-gray-400 truncate">{dev.username ? `@${dev.username}` : 'No username'}</p>
+                      </div>
+                    </div>
+                    <PlanBadge planName={planName} displayName={planDisplay} />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-white/[0.06] bg-black/30 p-3 text-xs">
+                    <div><p className="text-[10px] uppercase text-gray-500 font-bold">Method</p><p className="text-gray-200 mt-0.5">{dev.loginMethod}</p></div>
+                    <div><p className="text-[10px] uppercase text-gray-500 font-bold">Apps</p><p className="text-gray-200 mt-0.5">{dev.appCount}</p></div>
+                    <div><p className="text-[10px] uppercase text-gray-500 font-bold">Registered</p><p className="text-gray-300 mt-0.5">{formatDate(dev.createdAt)}</p></div>
+                    <div><p className="text-[10px] uppercase text-gray-500 font-bold">Expiry</p><p className="text-gray-300 mt-0.5">{getPlanExpiry(dev)}</p></div>
+                  </div>
+
+                  {plans.length > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase text-gray-500">Change Plan</span>
+                      <select
+                        disabled={isAssigning}
+                        value={dev.plan?._id || ''}
+                        onChange={(e) => { if (e.target.value) assignPlan(dev._id, e.target.value) }}
+                        className="rounded-lg border border-white/10 bg-black/50 px-3 py-1.5 text-xs text-gray-200"
+                      >
+                        <option value="" disabled>Select plan</option>
+                        {plans.map((p) => (
+                          <option key={p._id} value={p._id} className="bg-[#0d0e16]">{p.displayName}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="hidden lg:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-white/[0.06]">

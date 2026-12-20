@@ -676,7 +676,7 @@ export default function Applications() {
       {/* Create Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="w-full max-w-md bg-[#0a0b10]/95 border border-white/[0.08] rounded-3xl p-8 backdrop-blur-2xl shadow-[0_0_80px_-20px_rgba(99,102,241,0.25)] animate-in zoom-in-95 duration-200">
+          <div className="w-full max-w-md bg-[#0a0b10]/95 border border-white/[0.08] rounded-2xl sm:rounded-3xl p-5 sm:p-8 max-h-[90vh] overflow-y-auto backdrop-blur-2xl shadow-[0_0_80px_-20px_rgba(99,102,241,0.25)] animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Registry</p>
@@ -733,7 +733,7 @@ export default function Applications() {
       {/* Rename Modal */}
       {showRenameModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="w-full max-w-md bg-[#0a0b10]/95 border border-white/[0.08] rounded-3xl p-8 backdrop-blur-2xl shadow-[0_0_80px_-20px_rgba(99,102,241,0.25)] animate-in zoom-in-95 duration-200">
+          <div className="w-full max-w-md bg-[#0a0b10]/95 border border-white/[0.08] rounded-2xl sm:rounded-3xl p-5 sm:p-8 max-h-[90vh] overflow-y-auto backdrop-blur-2xl shadow-[0_0_80px_-20px_rgba(99,102,241,0.25)] animate-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Rename</p>

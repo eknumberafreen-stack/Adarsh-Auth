@@ -97,6 +97,80 @@ function BoneRow({ entry, onSave, onDelete }: { entry: BoneEntry; onSave:(id:str
   )
 }
 
+function MobileOffsetCard({ entry, onSave, onDelete }: { entry: OffsetEntry; onSave:(id:string,n:string,v:string,d:string)=>Promise<void>; onDelete:(id:string)=>Promise<void> }) {
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(entry.name)
+  const [value, setValue] = useState(entry.value)
+  const [desc, setDesc] = useState(entry.description || '')
+  const save = async () => {
+    if (!name.trim() || !value.trim()) return toast.error('Name and value required')
+    await onSave(entry._id, name, value, desc); setEditing(false)
+  }
+  if (editing) {
+    return (
+      <div className="p-4 space-y-2.5 bg-indigo-500/10 md:rounded-2xl md:border md:border-indigo-500/30">
+        <input className="premium-input py-2 text-xs" value={name} onChange={e=>setName(e.target.value)} placeholder="Name" />
+        <input className="premium-input py-2 text-xs font-mono" value={value} onChange={e=>setValue(e.target.value)} placeholder="Value" />
+        <input className="premium-input py-2 text-xs" value={desc} onChange={e=>setDesc(e.target.value)} placeholder="Description" />
+        <div className="flex gap-2">
+          <button onClick={save} className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1"><CheckIcon className="h-3.5 w-3.5" /> Save</button>
+          <button onClick={()=>setEditing(false)} className="flex-1 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-bold flex items-center justify-center gap-1"><XMarkIcon className="h-3.5 w-3.5" /> Cancel</button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="p-4 space-y-2 md:rounded-2xl md:border md:border-white/[0.07] md:bg-black/25">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-sm font-bold font-mono text-slate-100 truncate">{entry.name}</p>
+          <p className="text-xs font-mono text-emerald-400 font-bold mt-0.5 truncate">{entry.value}</p>
+          {entry.description && <p className="text-xs text-slate-400 mt-1">{entry.description}</p>}
+        </div>
+        <div className="flex gap-1.5 shrink-0">
+          <button onClick={()=>{navigator.clipboard.writeText(entry.name+' = '+entry.value);toast.success('Copied!')}} className="rounded-lg border border-white/10 p-2 text-slate-300 hover:text-indigo-400" title="Copy"><DocumentDuplicateIcon className="h-3.5 w-3.5" /></button>
+          <button onClick={()=>setEditing(true)} className="rounded-lg border border-white/10 p-2 text-slate-300 hover:text-indigo-400" title="Edit"><PencilIcon className="h-3.5 w-3.5" /></button>
+          <button onClick={()=>onDelete(entry._id)} className="rounded-lg border border-rose-500/20 p-2 text-rose-400 hover:bg-rose-500/10" title="Delete"><TrashIcon className="h-3.5 w-3.5" /></button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function MobileBoneCard({ entry, onSave, onDelete }: { entry: BoneEntry; onSave:(id:string,n:string,v:string)=>Promise<void>; onDelete:(id:string)=>Promise<void> }) {
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(entry.name)
+  const [value, setValue] = useState(entry.value)
+  const save = async () => {
+    if (!name.trim() || !value.trim()) return toast.error('Name and value required')
+    await onSave(entry._id, name, value); setEditing(false)
+  }
+  if (editing) {
+    return (
+      <div className="p-4 space-y-2.5 bg-indigo-500/10 md:rounded-2xl md:border md:border-indigo-500/30">
+        <input className="premium-input py-2 text-xs" value={name} onChange={e=>setName(e.target.value)} placeholder="Bone Name" />
+        <input className="premium-input py-2 text-xs font-mono" value={value} onChange={e=>setValue(e.target.value)} placeholder="Value" />
+        <div className="flex gap-2">
+          <button onClick={save} className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1"><CheckIcon className="h-3.5 w-3.5" /> Save</button>
+          <button onClick={()=>setEditing(false)} className="flex-1 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-bold flex items-center justify-center gap-1"><XMarkIcon className="h-3.5 w-3.5" /> Cancel</button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="p-4 flex items-center justify-between gap-2 md:rounded-2xl md:border md:border-white/[0.07] md:bg-black/25">
+      <div className="min-w-0">
+        <p className="text-sm font-bold font-mono text-slate-100 truncate">{entry.name}</p>
+        <p className="text-xs font-mono text-indigo-400 font-bold mt-0.5 truncate">{entry.value}</p>
+      </div>
+      <div className="flex gap-1.5 shrink-0">
+        <button onClick={()=>setEditing(true)} className="rounded-lg border border-white/10 p-2 text-slate-300 hover:text-indigo-400" title="Edit"><PencilIcon className="h-3.5 w-3.5" /></button>
+        <button onClick={()=>onDelete(entry._id)} className="rounded-lg border border-rose-500/20 p-2 text-rose-400 hover:bg-rose-500/10" title="Delete"><TrashIcon className="h-3.5 w-3.5" /></button>
+      </div>
+    </div>
+  )
+}
+
 export default function OffsetsPage() {
   const { selectedApp } = useAppStore()
   const [tab, setTab] = useState<Tab>('initbase')
@@ -302,7 +376,7 @@ export default function OffsetsPage() {
 
       {showImport && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-          <div className="premium-card-indigo w-full max-w-2xl p-6 rounded-2xl">
+          <div className="premium-card-indigo w-full max-w-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto rounded-2xl">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-xl font-bold text-white">Import C# Source</h3>
               <button onClick={() => setShowImport(false)} className="text-slate-400 hover:text-white">
@@ -344,10 +418,10 @@ export default function OffsetsPage() {
       )}
 
       {/* Tab Selectors */}
-      <div className="flex gap-1.5 rounded-2xl border border-white/[0.06] bg-black/40 p-1.5 w-fit">
+      <div className="grid grid-cols-3 sm:flex gap-1.5 rounded-2xl border border-white/[0.06] bg-black/40 p-1.5 w-full sm:w-fit">
         {TABS.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
-            className={`px-6 py-2.5 rounded-xl text-sm font-bold uppercase tracking-wider transition-all ${tab === t.id ? 'bg-indigo-600 text-white shadow-[0_0_20px_rgba(99,102,241,0.25)] border border-indigo-400/20' : 'text-slate-400 hover:text-white hover:bg-white/[0.03]'}`}>
+            className={`px-3 sm:px-6 py-2.5 rounded-xl text-xs sm:text-sm font-bold uppercase tracking-wider transition-all text-center ${tab === t.id ? 'bg-indigo-600 text-white shadow-[0_0_20px_rgba(99,102,241,0.25)] border border-indigo-400/20' : 'text-slate-400 hover:text-white hover:bg-white/[0.03]'}`}>
             {t.label}
           </button>
         ))}
@@ -405,15 +479,37 @@ export default function OffsetsPage() {
                 </div>
               </div>
 
-              <div className="premium-card-indigo p-0 rounded-2xl overflow-visible">
-                <div className="flex items-center justify-between p-6 border-b border-white/[0.06] bg-white/[0.01]">
+              <div className="premium-card-indigo p-0 rounded-2xl overflow-hidden">
+                <div className="flex items-center justify-between p-5 sm:p-6 border-b border-white/[0.06] bg-white/[0.01]">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-indigo-400 mb-1">{activeCat}</p>
                     <h3 className="text-lg font-black text-white tracking-tight">{CATEGORY_LABELS[activeCat]}</h3>
                   </div>
                   <span className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-xs font-bold text-indigo-300 uppercase tracking-wider">{currentEntries.length} entries</span>
                 </div>
-                <div className="overflow-x-auto">
+
+                {/* Mobile & Tablet Offsets Cards (< lg) */}
+                <div className="lg:hidden">
+                  <div className="divide-y divide-white/[0.06] md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-4">
+                    {currentEntries.map(entry => (
+                      <MobileOffsetCard key={entry._id} entry={entry} onSave={saveOffset} onDelete={deleteOffset} />
+                    ))}
+                  </div>
+                  <div className="p-4 border-t border-white/[0.06] bg-white/[0.015] space-y-2.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">Add New Offset</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input className="premium-input py-2 text-xs" value={addName} onChange={e=>setAddName(e.target.value)} placeholder="OffsetName" />
+                      <input className="premium-input py-2 text-xs font-mono" value={addValue} onChange={e=>setAddValue(e.target.value)} placeholder="0x0000" />
+                      <input className="premium-input py-2 text-xs" value={addDesc} onChange={e=>setAddDesc(e.target.value)} placeholder="Description (optional)" />
+                    </div>
+                    <button onClick={addOffset} className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white transition-all inline-flex items-center justify-center gap-1.5">
+                      <PlusIcon className="h-3.5 w-3.5" /> Add Offset
+                    </button>
+                  </div>
+                </div>
+
+                {/* Desktop Table (>= lg) */}
+                <div className="hidden lg:block overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-white/[0.06] bg-white/[0.005]">
@@ -446,15 +542,36 @@ export default function OffsetsPage() {
 
           {/* Bones View */}
           {tab === 'bones' && (
-            <div className="premium-card-indigo p-0 rounded-2xl overflow-visible">
-              <div className="flex items-center justify-between p-6 border-b border-white/[0.06] bg-white/[0.01]">
+            <div className="premium-card-indigo p-0 rounded-2xl overflow-hidden">
+              <div className="flex items-center justify-between p-5 sm:p-6 border-b border-white/[0.06] bg-white/[0.01]">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-indigo-400 mb-1">Skeleton</p>
                   <h3 className="text-lg font-black text-white tracking-tight">Bone Structure</h3>
                 </div>
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-xs font-bold text-indigo-300 uppercase tracking-wider">{rv?.bones.length ?? 0} bones</span>
               </div>
-              <div className="overflow-x-auto">
+
+              {/* Mobile & Tablet Bones Cards (< lg) */}
+              <div className="lg:hidden">
+                <div className="divide-y divide-white/[0.06] md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-4">
+                  {(rv?.bones ?? []).map(bone => (
+                    <MobileBoneCard key={bone._id} entry={bone} onSave={saveBone} onDelete={deleteBone} />
+                  ))}
+                </div>
+                <div className="p-4 border-t border-white/[0.06] bg-white/[0.015] space-y-2.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">Add New Bone</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input className="premium-input py-2 text-xs" value={addBoneName} onChange={e=>setAddBoneName(e.target.value)} placeholder="BoneName (e.g. Head)" list="bone-list" />
+                    <input className="premium-input py-2 text-xs font-mono" value={addBoneValue} onChange={e=>setAddBoneValue(e.target.value)} placeholder="0x0000" />
+                  </div>
+                  <button onClick={addBone} className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white transition-all inline-flex items-center justify-center gap-1.5">
+                    <PlusIcon className="h-3.5 w-3.5" /> Add Bone
+                  </button>
+                </div>
+              </div>
+
+              {/* Desktop Table (>= lg) */}
+              <div className="hidden lg:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-white/[0.06] bg-white/[0.005]">

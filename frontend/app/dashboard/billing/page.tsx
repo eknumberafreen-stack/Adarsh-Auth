@@ -140,7 +140,7 @@ export default function BillingPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-white">Plan &amp; Billing</h1>
           <p className="text-sm text-gray-500 mt-0.5">Your current plan and resource usage</p>
@@ -157,7 +157,7 @@ export default function BillingPage() {
       {/* Current Plan Card */}
       {currentPlan && (
         <div className="bg-white/[0.02] border border-indigo-500/20 rounded-xl p-5">
-          <div className="flex items-start justify-between mb-4">
+          <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-lg bg-indigo-600/20 border border-indigo-500/20 flex items-center justify-center">
                 <CreditCardIcon className="w-5 h-5 text-indigo-400" />
@@ -175,10 +175,10 @@ export default function BillingPage() {
           {/* Limits grid */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
-              { label: 'Applications', value: currentPlan.limits.maxApplications },
-              { label: 'Users / App', value: currentPlan.limits.maxUsersPerApp },
-              { label: 'Licenses / App', value: currentPlan.limits.maxLicensesPerApp },
-              { label: 'API Calls / Day', value: currentPlan.limits.maxApiCallsPerDay },
+              { label: 'Applications', value: currentPlan.limits?.maxApplications ?? -1 },
+              { label: 'Users / App', value: currentPlan.limits?.maxUsersPerApp ?? -1 },
+              { label: 'Licenses / App', value: currentPlan.limits?.maxLicensesPerApp ?? -1 },
+              { label: 'API Calls / Day', value: currentPlan.limits?.maxApiCallsPerDay ?? -1 },
             ].map((item) => (
               <div
                 key={item.label}
@@ -255,7 +255,40 @@ export default function BillingPage() {
         return (
           <div>
             <h2 className="text-sm font-semibold text-white mb-3">Available Plans</h2>
-            <div className="bg-white/[0.02] border border-white/[0.06] rounded-xl overflow-hidden">
+            {/* Mobile Plan Cards (< md) */}
+            <div className="md:hidden space-y-3">
+              {comparisonPlans.map((col) => (
+                <div
+                  key={col.name}
+                  className={`rounded-2xl border p-4 space-y-2.5 ${
+                    col.isCurrent ? 'border-indigo-500/35 bg-indigo-500/[0.06]' : 'border-white/[0.06] bg-white/[0.02]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
+                    <div className="flex items-center gap-2">
+                      <span className={`font-bold text-sm ${col.isCurrent ? 'text-indigo-200' : 'text-white'}`}>{col.displayName}</span>
+                      {col.isCurrent && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[10px]">
+                          Current Plan
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-sm font-black text-white">{col.price}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div><span className="text-gray-500">Apps:</span> <span className="text-gray-200 font-medium">{col.limits.apps}</span></div>
+                    <div><span className="text-gray-500">Users:</span> <span className="text-gray-200 font-medium">{col.limits.users}</span></div>
+                    <div><span className="text-gray-500">Licenses:</span> <span className="text-gray-200 font-medium">{col.limits.licenses}</span></div>
+                    <div><span className="text-gray-500">API/day:</span> <span className="text-gray-200 font-medium">{col.limits.apis}</span></div>
+                    <div><span className="text-gray-500">Webhooks:</span> <span className="text-gray-200 font-medium">{col.features.webhooks ? 'Yes' : 'No'}</span></div>
+                    <div><span className="text-gray-500">Support:</span> <span className="text-gray-200 font-medium">{col.features.support}</span></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Plan Table (>= md) */}
+            <div className="hidden md:block bg-white/[0.02] border border-white/[0.06] rounded-xl overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>

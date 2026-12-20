@@ -9,20 +9,49 @@ import { PlusIcon, XMarkIcon, EllipsisVerticalIcon, DocumentDuplicateIcon } from
 // ── 3-dot dropdown per license row ───────────────────────────────────────────
 function LicenseMenu({ license, onEdit, onPause, onRevoke, onBlacklist, onDelete, onCopy }: any) {
   const [open, setOpen] = useState(false)
+  const [menuPos, setMenuPos] = useState<{ top: number; right: number; openUp: boolean }>({
+    top: 0,
+    right: 0,
+    openUp: false,
+  })
   const ref = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+      const target = e.target as Node
+      if (ref.current?.contains(target) || menuRef.current?.contains(target)) return
+      setOpen(false)
     }
+    const scrollHandler = () => setOpen(false)
     document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    window.addEventListener('scroll', scrollHandler, true)
+    return () => {
+      document.removeEventListener('mousedown', handler)
+      window.removeEventListener('scroll', scrollHandler, true)
+    }
   }, [])
+
+  const toggleMenu = () => {
+    if (!open && ref.current) {
+      const rect = ref.current.getBoundingClientRect()
+      const menuHeight = 280
+      const openUp = rect.bottom + menuHeight > window.innerHeight && rect.top > menuHeight
+      setMenuPos({
+        top: openUp ? rect.top - 4 : rect.bottom + 4,
+        right: Math.max(window.innerWidth - rect.right, 12),
+        openUp,
+      })
+    }
+    setOpen((prev) => !prev)
+  }
 
   return (
     <div className="relative" ref={ref}>
       <button
-        onClick={() => setOpen(!open)}
+        type="button"
+        onClick={toggleMenu}
+        aria-label={`Actions for license ${license.key}`}
         className="p-2 rounded-lg hover:bg-dark-hover text-gray-400 hover:text-white transition-colors"
       >
         <EllipsisVerticalIcon className="w-5 h-5" />
@@ -30,10 +59,12 @@ function LicenseMenu({ license, onEdit, onPause, onRevoke, onBlacklist, onDelete
 
       {open && (
         <div
-          className="fixed w-44 bg-[#1a1a24] border border-dark-border rounded-xl shadow-2xl z-[9999] overflow-hidden py-1"
+          ref={menuRef}
+          className="fixed w-48 max-h-[calc(100vh-24px)] overflow-y-auto bg-[#1a1a24] border border-dark-border rounded-xl shadow-2xl z-[9999] py-1"
           style={{
-            top: ref.current ? ref.current.getBoundingClientRect().bottom + window.scrollY + 4 : 0,
-            right: window.innerWidth - (ref.current ? ref.current.getBoundingClientRect().right : 0)
+            top: menuPos.openUp ? undefined : menuPos.top,
+            bottom: menuPos.openUp ? window.innerHeight - menuPos.top : undefined,
+            right: menuPos.right,
           }}
         >
           <button onClick={() => { setOpen(false); onCopy(license.key) }} className="w-full text-left px-4 py-2.5 text-sm text-gray-200 hover:bg-dark-hover transition-colors flex items-center gap-2">
@@ -385,12 +416,12 @@ export default function Licenses() {
       `}} />
 
       {/* Header */}
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-3xl font-black text-white tracking-tight">Licenses</h1>
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
+        <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">Licenses</h1>
+        <div className="flex items-center gap-3 w-full sm:w-auto">
           <button
             onClick={() => setShowGenerateModal(true)}
-            className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             disabled={!selectedApp?._id}
           >
             <PlusIcon className="w-4 h-4" /> Generate Licenses
@@ -409,158 +440,213 @@ export default function Licenses() {
           ) : licenses.length === 0 ? (
             <div className="text-center py-12 text-gray-400">No licenses yet. Generate your first one!</div>
           ) : (
-            <div className="premium-card-indigo rounded-2xl overflow-visible p-0 relative">
+            <div className={`premium-card-indigo rounded-2xl overflow-hidden p-0 relative ${selectedLicenseIds.length > 0 ? 'mb-28 sm:mb-20' : ''}`}>
               {(() => {
                 const showCreatedBy = !!(selectedApp?.team && selectedApp.team.length > 0)
+                const allSelected = licenses.length > 0 && selectedLicenseIds.length === licenses.length
+                const toggleSelectAll = (checked: boolean) => {
+                  setSelectedLicenseIds(checked ? licenses.map((l) => l._id) : [])
+                }
+                const toggleOne = (id: string, checked: boolean) => {
+                  setSelectedLicenseIds((prev) =>
+                    checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((item) => item !== id)
+                  )
+                }
+                const formatDuration = (license: any) =>
+                  license.expiryUnit === 'lifetime' ? 'Lifetime' : `${license.expiryDuration} ${license.expiryUnit}`
+
                 return (
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-white/[0.06] bg-white/[0.01]">
-                        <th className="px-5 py-4 w-12">
-                          <input 
+                  <>
+                    {/* Mobile & Tablet Card View (< lg) */}
+                    <div className="lg:hidden">
+                      <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] bg-white/[0.02]">
+                        <label className="inline-flex items-center gap-2.5 cursor-pointer">
+                          <input
                             type="checkbox"
-                            checked={licenses.length > 0 && selectedLicenseIds.length === licenses.length}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setSelectedLicenseIds(licenses.map(l => l._id))
-                              } else {
-                                setSelectedLicenseIds([])
-                              }
-                            }}
-                            className="w-4 h-4 rounded border-white/10 bg-black/40 text-indigo-600 accent-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                            checked={allSelected}
+                            onChange={(e) => toggleSelectAll(e.target.checked)}
+                            className="w-4 h-4 rounded border-white/10 bg-black/40 text-indigo-600 accent-indigo-600 cursor-pointer"
                           />
-                        </th>
-                        <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">License Key</th>
-                        <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Status</th>
-                        <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Expiry</th>
-                        <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Used By</th>
-                        <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Note</th>
-                        {showCreatedBy && (
-                          <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created By</th>
+                          <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                            Select all ({licenses.length})
+                          </span>
+                        </label>
+                        {totalPages > 1 && (
+                          <span className="text-[11px] font-semibold text-slate-400">
+                            {currentPage}/{totalPages}
+                          </span>
                         )}
-                        <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created</th>
-                        <th className="px-5 py-4" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.04]">
-                      {licenses.map((license: any) => (
-                        <tr key={license._id} className={`hover:bg-white/[0.02] transition-colors ${selectedLicenseIds.includes(license._id) ? 'bg-indigo-500/5' : ''}`}>
-                          <td className="px-5 py-4 w-12">
-                            <input 
-                              type="checkbox"
-                              checked={selectedLicenseIds.includes(license._id)}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setSelectedLicenseIds([...selectedLicenseIds, license._id])
-                                } else {
-                                  setSelectedLicenseIds(selectedLicenseIds.filter(id => id !== license._id))
-                                }
-                              }}
-                              className="w-4 h-4 rounded border-white/10 bg-black/40 text-indigo-600 accent-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
-                            />
-                          </td>
-                          <td className="px-5 py-4">
-                            <div className="flex items-center gap-2.5">
-                              <code className="font-mono text-xs text-slate-200 bg-white/[0.04] border border-white/[0.06] px-2 py-0.5 rounded truncate max-w-[200px]">{license.key}</code>
-                              <button onClick={() => copyKey(license.key)} className="text-slate-500 hover:text-indigo-400 transition-colors flex-shrink-0">
-                                <DocumentDuplicateIcon className="w-3.5 h-3.5" />
-                              </button>
+                      </div>
+
+                      <div className="divide-y divide-white/[0.06] md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-4">
+                        {licenses.map((license: any) => {
+                          const isSelected = selectedLicenseIds.includes(license._id)
+                          return (
+                            <div
+                              key={license._id}
+                              className={`p-4 space-y-3 transition-colors md:rounded-2xl md:border md:border-white/[0.07] md:bg-black/25 ${
+                                isSelected ? 'bg-indigo-500/[0.08] md:border-indigo-500/35' : ''
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={(e) => toggleOne(license._id, e.target.checked)}
+                                    aria-label={`Select license ${license.key}`}
+                                    className="w-4 h-4 shrink-0 rounded border-white/10 bg-black/40 text-indigo-600 accent-indigo-600 cursor-pointer"
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-1.5">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <code className="font-mono text-xs text-slate-100 bg-white/[0.04] border border-white/[0.06] px-2 py-0.5 rounded truncate block max-w-full">
+                                        {license.key}
+                                      </code>
+                                      <button
+                                        type="button"
+                                        onClick={() => copyKey(license.key)}
+                                        aria-label={`Copy ${license.key}`}
+                                        className="p-1 text-slate-400 hover:text-indigo-400 transition-colors shrink-0"
+                                      >
+                                        <DocumentDuplicateIcon className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                    <div>{getStatusBadge(license)}</div>
+                                  </div>
+                                </div>
+
+                                <LicenseMenu
+                                  license={license}
+                                  onCopy={copyKey}
+                                  onEdit={openEditModal}
+                                  onPause={pauseLicense}
+                                  onRevoke={revokeLicense}
+                                  onBlacklist={openBlacklistModal}
+                                  onDelete={deleteLicense}
+                                />
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-xl border border-white/[0.06] bg-black/30 p-3 text-xs">
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Duration</p>
+                                  <p className="font-semibold text-slate-200 truncate">{formatDuration(license)}</p>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Used By</p>
+                                  <p className="font-semibold text-slate-200 truncate">{license.usedBy?.username || '—'}</p>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Note</p>
+                                  <p className="text-slate-300 truncate">{license.note || '—'}</p>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Created</p>
+                                  <p className="text-[11px] font-medium text-slate-300 truncate">
+                                    {formatToDDMMYYYY(license.createdAt, 'N/A', true)}
+                                  </p>
+                                </div>
+
+                                {showCreatedBy && (
+                                  <div className="col-span-2 pt-1 border-t border-white/[0.05] flex items-center justify-between">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Created By</span>
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/25 text-[10px] font-bold text-indigo-300 uppercase tracking-wider">
+                                      {getCreatorDisplay(license.createdBy, selectedApp?.userId)}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
                             </div>
-                          </td>
-                          <td className="px-5 py-4">{getStatusBadge(license)}</td>
-                          <td className="px-5 py-4 text-xs font-semibold text-slate-300">
-                            {license.expiryUnit === 'lifetime' ? 'Lifetime' : `${license.expiryDuration} ${license.expiryUnit}`}
-                          </td>
-                          <td className="px-5 py-4 text-xs font-semibold text-slate-300">
-                            {license.usedBy?.username || '—'}
-                          </td>
-                          <td className="px-5 py-4 text-xs font-medium text-slate-400">{license.note || '—'}</td>
-                          {showCreatedBy && (
-                            <td className="px-5 py-4">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-300 uppercase tracking-wider">
-                                {getCreatorDisplay(license.createdBy, selectedApp?.userId)}
-                              </span>
-                            </td>
-                          )}
-                          <td className="px-5 py-4 text-xs font-semibold text-slate-300">
-                            {formatToDDMMYYYY(license.createdAt, 'N/A', true)}
-                          </td>
-                          <td className="px-5 py-4 text-right">
-                            <LicenseMenu
-                              license={license}
-                              onCopy={copyKey}
-                              onEdit={openEditModal}
-                              onPause={pauseLicense}
-                              onRevoke={revokeLicense}
-                              onBlacklist={openBlacklistModal}
-                              onDelete={deleteLicense}
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Desktop Table View (>= lg) */}
+                    <div className="hidden lg:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-white/[0.06] bg-white/[0.01]">
+                            <th className="px-5 py-4 w-12">
+                              <input
+                                type="checkbox"
+                                checked={allSelected}
+                                onChange={(e) => toggleSelectAll(e.target.checked)}
+                                className="w-4 h-4 rounded border-white/10 bg-black/40 text-indigo-600 accent-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                              />
+                            </th>
+                            <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">License Key</th>
+                            <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Status</th>
+                            <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Expiry</th>
+                            <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Used By</th>
+                            <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Note</th>
+                            {showCreatedBy && (
+                              <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created By</th>
+                            )}
+                            <th className="px-5 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created</th>
+                            <th className="px-5 py-4" />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.04]">
+                          {licenses.map((license: any) => (
+                            <tr key={license._id} className={`hover:bg-white/[0.02] transition-colors ${selectedLicenseIds.includes(license._id) ? 'bg-indigo-500/5' : ''}`}>
+                              <td className="px-5 py-4 w-12">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedLicenseIds.includes(license._id)}
+                                  onChange={(e) => toggleOne(license._id, e.target.checked)}
+                                  className="w-4 h-4 rounded border-white/10 bg-black/40 text-indigo-600 accent-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                                />
+                              </td>
+                              <td className="px-5 py-4">
+                                <div className="flex items-center gap-2.5">
+                                  <code className="font-mono text-xs text-slate-200 bg-white/[0.04] border border-white/[0.06] px-2 py-0.5 rounded truncate max-w-[200px]">{license.key}</code>
+                                  <button onClick={() => copyKey(license.key)} className="text-slate-500 hover:text-indigo-400 transition-colors flex-shrink-0">
+                                    <DocumentDuplicateIcon className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="px-5 py-4">{getStatusBadge(license)}</td>
+                              <td className="px-5 py-4 text-xs font-semibold text-slate-300">{formatDuration(license)}</td>
+                              <td className="px-5 py-4 text-xs font-semibold text-slate-300">
+                                {license.usedBy?.username || '—'}
+                              </td>
+                              <td className="px-5 py-4 text-xs font-medium text-slate-400">{license.note || '—'}</td>
+                              {showCreatedBy && (
+                                <td className="px-5 py-4">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-300 uppercase tracking-wider">
+                                    {getCreatorDisplay(license.createdBy, selectedApp?.userId)}
+                                  </span>
+                                </td>
+                              )}
+                              <td className="px-5 py-4 text-xs font-semibold text-slate-300">
+                                {formatToDDMMYYYY(license.createdAt, 'N/A', true)}
+                              </td>
+                              <td className="px-5 py-4 text-right">
+                                <LicenseMenu
+                                  license={license}
+                                  onCopy={copyKey}
+                                  onEdit={openEditModal}
+                                  onPause={pauseLicense}
+                                  onRevoke={revokeLicense}
+                                  onBlacklist={openBlacklistModal}
+                                  onDelete={deleteLicense}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )
               })()}
 
-              {/* Bulk Controls Panel */}
-              {selectedLicenseIds.length > 0 && (
-                <div className="fixed bottom-16 left-1/2 -translate-x-1/2 bg-[#101018]/95 backdrop-blur-xl border border-primary-500/30 px-6 py-3.5 rounded-2xl shadow-2xl flex items-center gap-4 z-[999]">
-                  <div className="text-sm font-semibold text-gray-300">
-                    Selected: <span className="text-primary-400 font-mono">{selectedLicenseIds.length}</span> keys
-                  </div>
-                  <div className="h-6 w-px bg-dark-border" />
-                  <div className="flex items-center gap-2">
-                    <button 
-                      onClick={handleBulkCopyKeys}
-                      className="px-4 py-2 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 text-indigo-400 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5"
-                    >
-                      📋 Copy Keys
-                    </button>
-                    <button 
-                      onClick={() => handleBulkAction('revoke')}
-                      className="px-4 py-2 bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 text-yellow-400 text-xs font-bold rounded-xl transition-all"
-                    >
-                      🚫 Revoke
-                    </button>
-                    <button 
-                      onClick={() => handleBulkAction('unrevoke')}
-                      className="px-4 py-2 bg-green-500/10 hover:bg-green-500/20 border border-green-500/20 text-green-400 text-xs font-bold rounded-xl transition-all"
-                    >
-                      ✅ Unrevoke
-                    </button>
-                    <button 
-                      onClick={() => handleBulkAction('pause')}
-                      className="px-4 py-2 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 text-purple-400 text-xs font-bold rounded-xl transition-all"
-                    >
-                      ⏸️ Pause
-                    </button>
-                    <button 
-                      onClick={() => handleBulkAction('unpause')}
-                      className="px-4 py-2 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-400 text-xs font-bold rounded-xl transition-all"
-                    >
-                      ▶️ Play
-                    </button>
-                    <button 
-                      onClick={() => handleBulkAction('delete')}
-                      className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 text-xs font-bold rounded-xl transition-all"
-                    >
-                      🗑️ Delete
-                    </button>
-                  </div>
-                  <div className="h-6 w-px bg-dark-border" />
-                  <button 
-                    onClick={() => setSelectedLicenseIds([])}
-                    className="text-xs font-bold text-gray-500 hover:text-gray-300 transition-colors"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-
               {/* Pagination Controls */}
               {totalPages > 1 && (
-                <div className="flex items-center justify-between px-4 py-3 border-t border-dark-border">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-3 border-t border-dark-border">
                   <div className="flex items-center gap-2">
                     <p className="text-xs text-gray-400">
                       Showing <span className="text-white">{(currentPage - 1) * limit + 1}</span> to <span className="text-white">{Math.min(currentPage * limit, totalLicenses)}</span> of <span className="text-white">{totalLicenses}</span> keys
@@ -605,6 +691,69 @@ export default function Licenses() {
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Bulk Controls Panel (outside blur/overflow card so fixed stays pinned to viewport) */}
+          {selectedLicenseIds.length > 0 && (
+            <div className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 lg:left-[calc(50%+145px)] w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-4xl z-[999]">
+              <div className="bg-[#101018]/95 backdrop-blur-xl border border-primary-500/30 px-3.5 py-3 sm:px-5 sm:py-3.5 rounded-2xl shadow-2xl flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 max-h-[45vh] overflow-y-auto">
+                <div className="flex items-center justify-between sm:justify-start gap-3">
+                  <div className="text-xs sm:text-sm font-semibold text-gray-300">
+                    Selected: <span className="text-primary-400 font-mono">{selectedLicenseIds.length}</span> keys
+                  </div>
+                  <button
+                    onClick={() => setSelectedLicenseIds([])}
+                    className="sm:hidden text-[11px] font-bold text-gray-300 hover:text-white px-2.5 py-1 rounded-lg bg-white/5 border border-white/10"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+                  <button
+                    onClick={handleBulkCopyKeys}
+                    className="px-2 sm:px-3.5 py-2 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 text-indigo-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    📋 Copy Keys
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('revoke')}
+                    className="px-2 sm:px-3.5 py-2 bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 text-yellow-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    🚫 Revoke
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('unrevoke')}
+                    className="px-2 sm:px-3.5 py-2 bg-green-500/10 hover:bg-green-500/20 border border-green-500/20 text-green-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    ✅ Unrevoke
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('pause')}
+                    className="px-2 sm:px-3.5 py-2 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 text-purple-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    ⏸️ Pause
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('unpause')}
+                    className="px-2 sm:px-3.5 py-2 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 text-blue-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    ▶️ Play
+                  </button>
+                  <button
+                    onClick={() => handleBulkAction('delete')}
+                    className="px-2 sm:px-3.5 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 text-red-400 text-[11px] sm:text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 whitespace-nowrap"
+                  >
+                    🗑️ Delete
+                  </button>
+                </div>
+                <button
+                  onClick={() => setSelectedLicenseIds([])}
+                  className="hidden sm:inline-block text-xs font-bold text-gray-500 hover:text-gray-300 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
         </>
@@ -722,7 +871,7 @@ export default function Licenses() {
       {/* ── Blacklist Modal ───────────────────────────────────────────── */}
       {showBlacklistModal && blacklistTarget && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
-          <div className="w-full max-w-md bg-[#13131a] border border-dark-border rounded-2xl p-6 shadow-2xl">
+          <div className="w-full max-w-md bg-[#13131a] border border-dark-border rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto shadow-2xl">
             <div className="flex justify-between items-start mb-5">
               <div>
                 <div className="flex items-center gap-2 mb-1">
@@ -774,7 +923,7 @@ export default function Licenses() {
       {/* ── Custom Confirmation Modal ────────────────────────────────────── */}
       {confirmModal.show && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-[9999] animate-in fade-in duration-200">
-          <div className="w-full max-w-sm bg-[#13131a] border border-white/5 rounded-3xl p-6 shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="w-full max-w-sm bg-[#13131a] border border-white/5 rounded-2xl sm:rounded-3xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="flex flex-col items-center text-center">
               <div className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-4 ${
                 confirmModal.type === 'danger' ? 'bg-red-500/20 text-red-400' :

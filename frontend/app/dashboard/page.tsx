@@ -304,7 +304,7 @@ export default function Dashboard() {
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: 0.4 }}
-            className="flex flex-col items-center gap-1 rounded-2xl border border-white/[0.05] bg-black/45 px-8 py-5 backdrop-blur-xl shadow-[inset_0_4px_12px_rgba(0,0,0,0.6)] min-w-[220px]"
+            className="flex flex-col items-center gap-1 rounded-2xl border border-white/[0.05] bg-black/45 px-6 sm:px-8 py-4 sm:py-5 backdrop-blur-xl shadow-[inset_0_4px_12px_rgba(0,0,0,0.6)] w-full sm:w-auto sm:min-w-[220px]"
           >
             <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Local Time</p>
             <p className="font-mono text-3xl font-black tracking-wider text-white select-none drop-shadow-[0_2px_8px_rgba(255,255,255,0.05)]">{formatTime(currentTime)}</p>

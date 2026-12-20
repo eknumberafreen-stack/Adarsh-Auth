@@ -274,11 +274,11 @@ export default function TeamPage() {
   return (
     <div>
       {/* Header */}
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
         <h1 className="text-2xl font-bold">Team Management</h1>
         <button
           onClick={openAddModal}
-          className="btn btn-primary flex items-center gap-2"
+          className="btn btn-primary w-full sm:w-auto flex items-center justify-center gap-2"
           disabled={!selectedApp?._id || !isOwner}
         >
           <PlusIcon className="w-4 h-4" /> Invite Member
@@ -309,77 +309,141 @@ export default function TeamPage() {
                   No team members yet. Invite someone to help manage your application!
                 </div>
               ) : (
-                <div className="card overflow-visible p-0 border border-white/10 bg-slate-950/50">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-white/10">
-                        <th className="text-left px-4 py-4 text-gray-400 font-medium">Member</th>
-                        <th className="text-left px-4 py-4 text-gray-400 font-medium">Role</th>
-                        <th className="text-left px-4 py-4 text-gray-400 font-medium">Permissions</th>
-                        <th className="text-left px-4 py-4 text-gray-400 font-medium">Added By</th>
-                        <th className="text-left px-4 py-4 text-gray-400 font-medium">Expiry</th>
-                        <th className="text-left px-4 py-4 text-gray-400 font-medium">Added</th>
-                        <th className="px-4 py-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {application.team?.map((member: any) => (
-                        <tr key={member.userId} className="border-b border-white/5 hover:bg-white/[0.02] transition-colors">
-                          <td className="px-4 py-3">
-                            <div>
-                              <p className="text-sm text-white font-medium">{member.userEmail || member.userId}</p>
-                              {member.userName && <p className="text-[11px] text-gray-500">{member.userName}</p>}
+                <div className="card overflow-hidden p-0 border border-white/10 bg-slate-950/50">
+                  {/* Mobile & Tablet Cards (< lg) */}
+                  <div className="lg:hidden divide-y divide-white/[0.06] md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-4">
+                    {application.team?.map((member: any) => (
+                      <div key={member.userId} className="p-4 space-y-3 md:rounded-2xl md:border md:border-white/[0.08] md:bg-black/25">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm text-white font-semibold truncate">{member.userEmail || member.userId}</p>
+                            {member.userName && <p className="text-[11px] text-gray-500 truncate">{member.userName}</p>}
+                            <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                              <span className={`px-2 py-0.5 text-xs rounded-full font-medium ${
+                                member.role === 'manager' ? 'bg-purple-500/20 text-purple-300' : 'bg-blue-500/20 text-blue-300'
+                              }`}>
+                                {member.role.charAt(0).toUpperCase() + member.role.slice(1)}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-white/5 text-gray-300 text-[11px] border border-white/10">
+                                By: {member.addedByName || 'Owner'}
+                              </span>
                             </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <span className={`px-2 py-0.5 text-xs rounded-full font-medium ${
-                              member.role === 'manager' ? 'bg-purple-500/20 text-purple-300' : 'bg-blue-500/20 text-blue-300'
-                            }`}>
-                              {member.role.charAt(0).toUpperCase() + member.role.slice(1)}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-gray-400 text-xs">
-                            <div className="flex flex-wrap gap-1">
-                              {member.permissions.map((p: string) => (
-                                <span key={p} className="px-1.5 py-0.5 bg-white/5 rounded text-[10px] uppercase tracking-wider">{p.replace('_', ' ')}</span>
-                              ))}
+                          </div>
+                          {isOwner && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                onClick={() => openEditModal(member)}
+                                className="p-2 rounded-lg text-indigo-400 hover:bg-indigo-500/10 transition-colors"
+                                title="Edit member"
+                              >
+                                <PencilSquareIcon className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleRemoveMember(member.userId)}
+                                className="p-2 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors"
+                                title="Remove member"
+                              >
+                                <TrashIcon className="w-4 h-4" />
+                              </button>
                             </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <span className="px-2 py-0.5 rounded-full bg-white/5 text-gray-300 text-[11px] border border-white/10">
-                              {member.addedByName || 'Owner'}
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1">
+                          {member.permissions.map((p: string) => (
+                            <span key={p} className="px-2 py-0.5 bg-white/5 border border-white/10 rounded text-[10px] text-gray-300 uppercase tracking-wider">
+                              {p.replace('_', ' ')}
                             </span>
-                          </td>
-                          <td className="px-4 py-3 text-xs">
-                            {formatExpiry(member.expiresAt)}
-                          </td>
-                          <td className="px-4 py-3 text-gray-500 text-xs">
-                            {new Date(member.addedAt).toLocaleDateString()}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            {isOwner && (
-                              <div className="flex items-center justify-end gap-1">
-                                <button
-                                  onClick={() => openEditModal(member)}
-                                  className="p-1.5 rounded-lg text-indigo-400 hover:bg-indigo-500/10 transition-colors inline-flex"
-                                  title="Edit member"
-                                >
-                                  <PencilSquareIcon className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => handleRemoveMember(member.userId)}
-                                  className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors inline-flex"
-                                  title="Remove member"
-                                >
-                                  <TrashIcon className="w-4 h-4" />
-                                </button>
-                              </div>
-                            )}
-                          </td>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.06] bg-black/30 p-2.5 text-xs">
+                          <div>
+                            <p className="text-[10px] uppercase text-slate-500 font-bold">Expiry</p>
+                            <div className="mt-0.5">{formatExpiry(member.expiresAt)}</div>
+                          </div>
+                          <div>
+                            <p className="text-[10px] uppercase text-slate-500 font-bold">Added</p>
+                            <p className="text-gray-400 mt-0.5">{new Date(member.addedAt).toLocaleDateString()}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Desktop Table (>= lg) */}
+                  <div className="hidden lg:block overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-white/10">
+                          <th className="text-left px-4 py-4 text-gray-400 font-medium">Member</th>
+                          <th className="text-left px-4 py-4 text-gray-400 font-medium">Role</th>
+                          <th className="text-left px-4 py-4 text-gray-400 font-medium">Permissions</th>
+                          <th className="text-left px-4 py-4 text-gray-400 font-medium">Added By</th>
+                          <th className="text-left px-4 py-4 text-gray-400 font-medium">Expiry</th>
+                          <th className="text-left px-4 py-4 text-gray-400 font-medium">Added</th>
+                          <th className="px-4 py-4 text-right">Actions</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {application.team?.map((member: any) => (
+                          <tr key={member.userId} className="border-b border-white/5 hover:bg-white/[0.02] transition-colors">
+                            <td className="px-4 py-3">
+                              <div>
+                                <p className="text-sm text-white font-medium">{member.userEmail || member.userId}</p>
+                                {member.userName && <p className="text-[11px] text-gray-500">{member.userName}</p>}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className={`px-2 py-0.5 text-xs rounded-full font-medium ${
+                                member.role === 'manager' ? 'bg-purple-500/20 text-purple-300' : 'bg-blue-500/20 text-blue-300'
+                              }`}>
+                                {member.role.charAt(0).toUpperCase() + member.role.slice(1)}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-gray-400 text-xs">
+                              <div className="flex flex-wrap gap-1">
+                                {member.permissions.map((p: string) => (
+                                  <span key={p} className="px-1.5 py-0.5 bg-white/5 rounded text-[10px] uppercase tracking-wider">{p.replace('_', ' ')}</span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="px-2 py-0.5 rounded-full bg-white/5 text-gray-300 text-[11px] border border-white/10">
+                                {member.addedByName || 'Owner'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-xs">
+                              {formatExpiry(member.expiresAt)}
+                            </td>
+                            <td className="px-4 py-3 text-gray-500 text-xs">
+                              {new Date(member.addedAt).toLocaleDateString()}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              {isOwner && (
+                                <div className="flex items-center justify-end gap-1">
+                                  <button
+                                    onClick={() => openEditModal(member)}
+                                    className="p-1.5 rounded-lg text-indigo-400 hover:bg-indigo-500/10 transition-colors inline-flex"
+                                    title="Edit member"
+                                  >
+                                    <PencilSquareIcon className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleRemoveMember(member.userId)}
+                                    className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors inline-flex"
+                                    title="Remove member"
+                                  >
+                                    <TrashIcon className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </>
@@ -390,7 +454,7 @@ export default function TeamPage() {
       {/* ── Add Member Modal ────────────────────────────────────────────── */}
       {showAddModal && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
-          <div className="card max-w-md w-full border border-white/10 bg-[#0f1015]">
+          <div className="card max-w-md w-full border border-white/10 bg-[#0f1015] p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6">
               <h2 className="text-xl font-bold">Invite Team Member</h2>
               <button onClick={() => setShowAddModal(false)} className="text-gray-400 hover:text-white"><XMarkIcon className="w-5 h-5" /></button>
@@ -484,7 +548,7 @@ export default function TeamPage() {
       {/* ── Edit Member Modal ───────────────────────────────────────────── */}
       {showEditModal && editTarget && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
-          <div className="card max-w-md w-full border border-white/10 bg-[#0f1015]">
+          <div className="card max-w-md w-full border border-white/10 bg-[#0f1015] p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6">
               <div>
                 <h2 className="text-xl font-bold">Edit Team Member</h2>
