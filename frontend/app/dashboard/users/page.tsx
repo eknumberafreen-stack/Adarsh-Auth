@@ -912,13 +912,13 @@ export default function Users() {
               )}
             </div>
 
-            <div className="grid grid-cols-3 sm:flex sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
               {/* Rows per page */}
               <select
                 value={limit}
                 onChange={(e) => setLimit(Number(e.target.value))}
                 aria-label="Users per page"
-                className="h-10 w-full sm:w-auto px-2.5 sm:px-3 bg-black/45 border border-white/10 rounded-xl text-xs font-bold text-slate-300 focus:outline-none focus:border-indigo-500/50"
+                className="h-10 w-full sm:w-auto px-3 bg-black/45 border border-white/10 rounded-xl text-xs font-bold text-slate-300 focus:outline-none focus:border-indigo-500/50"
               >
                 <option value={10} className="bg-[#0d0e16]">10 / page</option>
                 <option value={25} className="bg-[#0d0e16]">25 / page</option>
@@ -942,7 +942,7 @@ export default function Users() {
 
               <button
                 onClick={() => setShowCreateModal(true)}
-                className="h-10 px-3 sm:px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap"
+                className="col-span-2 sm:col-span-1 h-10 px-4 sm:px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <PlusIcon className="w-4 h-4 shrink-0" /> <span>Create User</span>
               </button>
@@ -1128,8 +1128,8 @@ export default function Users() {
 
                 return (
                   <>
-                    {/* Mobile Card View (< md) */}
-                    <div className="md:hidden">
+                    {/* Mobile & Tablet Card View (< lg) */}
+                    <div className="lg:hidden">
                       <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] bg-white/[0.02]">
                         <div className="flex items-center gap-2.5">
                           <GlassCheckbox
@@ -1148,14 +1148,14 @@ export default function Users() {
                         </span>
                       </div>
 
-                      <div className="divide-y divide-white/[0.06]">
+                      <div className="divide-y divide-white/[0.06] md:divide-y-0 md:grid md:grid-cols-2 md:gap-3 md:p-4">
                         {users.map((user: any) => {
                           const isRowSelected = selectAllMatching || selectedUserIds.includes(user._id)
                           return (
                             <div
                               key={user._id}
-                              className={`p-4 space-y-3 transition-colors ${
-                                isRowSelected ? 'bg-indigo-500/[0.08]' : ''
+                              className={`p-4 space-y-3 transition-colors md:rounded-2xl md:border md:border-white/[0.07] md:bg-black/25 ${
+                                isRowSelected ? 'bg-indigo-500/[0.08] md:border-indigo-500/35' : ''
                               }`}
                             >
                               {/* Top Row: Checkbox + Username + Online + Status + Menu */}
@@ -1258,8 +1258,8 @@ export default function Users() {
                       </div>
                     </div>
 
-                    {/* Desktop Table View (>= md) */}
-                    <div className="hidden md:block overflow-x-auto">
+                    {/* Desktop Table View (>= lg) */}
+                    <div className="hidden lg:block overflow-x-auto">
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-white/[0.06] bg-white/[0.015]">

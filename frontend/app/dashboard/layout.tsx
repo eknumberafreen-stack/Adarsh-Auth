@@ -398,7 +398,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </aside>
 
-        <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:pl-[290px]">
+        <div className="flex min-h-screen min-w-0 max-w-full flex-1 flex-col overflow-x-hidden lg:pl-[290px]">
           <header className="sticky top-0 z-20 border-b border-white/10 bg-slate-950/60 backdrop-blur-xl">
             <div className="flex flex-wrap items-center gap-3 sm:gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
               <button className="rounded-2xl border border-white/10 p-2 text-slate-300 lg:hidden" onClick={() => setMobileOpen(true)}>
