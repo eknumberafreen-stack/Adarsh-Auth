@@ -32,6 +32,39 @@ const stagger = {
   animate: { transition: { staggerChildren: 0.08 } },
 }
 
+function LiveClock() {
+  const [now, setNow] = useState(() => new Date())
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setNow(new Date())
+      }
+    }, 1000)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') setNow(new Date())
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [])
+
+  const hours = now.getHours().toString().padStart(2, '0')
+  const mins = now.getMinutes().toString().padStart(2, '0')
+  const secs = now.getSeconds().toString().padStart(2, '0')
+  const dateText = now.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+
+  return (
+    <div className="flex flex-col items-center gap-1 rounded-2xl border border-white/[0.05] bg-black/45 px-6 sm:px-8 py-4 sm:py-5 shadow-[inset_0_4px_12px_rgba(0,0,0,0.6)] w-full sm:w-auto sm:min-w-[220px]">
+      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Local Time</p>
+      <p className="font-mono text-3xl font-black tracking-wider text-white select-none">{`${hours}:${mins}:${secs}`}</p>
+      <p className="text-xs text-slate-400/80 font-bold">{dateText}</p>
+    </div>
+  )
+}
+
 export default function Dashboard() {
   const router = useRouter()
   const { user } = useAuthStore()
@@ -49,22 +82,22 @@ export default function Dashboard() {
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [loading, setLoading] = useState(!statsCache)
-  const [currentTime, setCurrentTime] = useState(new Date())
   const limit = 5
 
-  // Live clock
   useEffect(() => {
-    const interval = setInterval(() => setCurrentTime(new Date()), 1000)
-    return () => clearInterval(interval)
-  }, [])
-
-  useEffect(() => {
+    if (currentPage === 1 && applications.length > 0) {
+      setRecentApps(applications.slice(0, limit))
+      setTotalPages(Math.max(Math.ceil(applications.length / limit), 1))
+      setStats((prev: any) => ({ ...prev, applications: applications.length }))
+      setLoading(false)
+      return
+    }
     loadRecentApps(currentPage)
-  }, [currentPage])
+  }, [currentPage, applications])
 
   useEffect(() => {
-    if (!loadingApplications && applications.length > 0) {
-      loadStats(applications)
+    if (!loadingApplications) {
+      loadStats()
     }
   }, [loadingApplications, applications.length])
 
@@ -87,59 +120,27 @@ export default function Dashboard() {
     setCurrentPage(newPage)
   }
 
-  const loadStats = async (appsToUse = applications) => {
-    if (appsToUse.length === 0) {
-      setLoading(false)
-      return
-    }
-
+  const loadStats = async () => {
     try {
-      let totalLicenses = 0
-      let usedLicenses = 0
-      let totalUsers = 0
-      let bannedUsers = 0
-      let totalSessions = 0
-      let activeSessions = 0
-
-      const results = await Promise.all(appsToUse.map(app =>
-        Promise.all([
-          api.get(`/licenses/application/${app._id}`),
-          api.get(`/users/application/${app._id}`),
-          api.get(`/sessions/application/${app._id}`)
-        ]).catch(() => [null, null, null])
-      ))
-
-      results.forEach(resSet => {
-        const [lRes, uRes, sRes] = resSet as any
-        if (lRes) {
-          totalLicenses += lRes.data.licenses.length
-          usedLicenses += lRes.data.licenses.filter((license: any) => license.used).length
-        }
-        if (uRes) {
-          totalUsers += uRes.data.users.length
-          bannedUsers += uRes.data.users.filter((appUser: any) => appUser.banned).length
-        }
-        if (sRes) {
-          totalSessions += sRes.data.sessions.length
-          activeSessions += sRes.data.sessions.filter((s: any) => Date.now() - new Date(s.lastHeartbeat).getTime() < 45000).length
-        }
-      })
-
+      // Single aggregated backend endpoint (replaces N*3 per-app requests!)
+      const res = await api.get('/applications/summary')
       const finalStats = {
-        applications: appsToUse.length,
-        licenses: totalLicenses,
-        users: totalUsers,
-        sessions: totalSessions,
-        usedLicenses,
-        bannedUsers,
-        activeSessions,
-        recentApps: appsToUse.slice(0, limit)
+        applications: res.data?.applications ?? 0,
+        licenses: res.data?.licenses ?? 0,
+        users: res.data?.users ?? 0,
+        sessions: res.data?.sessions ?? 0,
+        usedLicenses: res.data?.usedLicenses ?? 0,
+        bannedUsers: res.data?.bannedUsers ?? 0,
+        activeSessions: res.data?.activeSessions ?? 0,
+        recentApps: res.data?.recentApps ?? applications.slice(0, limit),
       }
-
       setStats(finalStats)
       setStatsCache(finalStats)
+      if (currentPage === 1 && finalStats.recentApps.length > 0) {
+        setRecentApps(finalStats.recentApps)
+      }
     } catch (error) {
-      console.error(error)
+      console.error('Failed to load dashboard summary:', error)
     } finally {
       setLoading(false)
     }
@@ -155,19 +156,8 @@ export default function Dashboard() {
   const licenseUsage = stats.licenses > 0 ? Math.round((stats.usedLicenses / stats.licenses) * 100) : 0
   const healthyUsers = stats.users > 0 ? Math.round(((stats.users - stats.bannedUsers) / stats.users) * 100) : 100
 
-  const formatTime = (d: Date) => {
-    const hours = d.getHours().toString().padStart(2, '0')
-    const mins = d.getMinutes().toString().padStart(2, '0')
-    const secs = d.getSeconds().toString().padStart(2, '0')
-    return `${hours}:${mins}:${secs}`
-  }
-
-  const formatDate = (d: Date) => {
-    return d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
-  }
-
   const getGreeting = () => {
-    const hour = currentTime.getHours()
+    const hour = new Date().getHours()
     if (hour < 12) return 'Good Morning'
     if (hour < 17) return 'Good Afternoon'
     return 'Good Evening'
@@ -176,77 +166,61 @@ export default function Dashboard() {
   return (
     <div className="space-y-8">
       <style dangerouslySetInnerHTML={{__html: `
-        @keyframes subtle-drift {
-          0%, 100% { background-position: 0% 50%; }
-          50% { background-position: 100% 50%; }
-        }
         .premium-hero {
-          background: linear-gradient(135deg, #090a10 0%, #111322 50%, #06070a 100%);
-          background-size: 200% 200%;
-          animation: subtle-drift 15s ease infinite;
+          background: radial-gradient(circle at 85% 15%, rgba(99, 102, 241, 0.14), transparent 45%), radial-gradient(circle at 10% 90%, rgba(168, 85, 247, 0.1), transparent 45%), linear-gradient(135deg, #090a10 0%, #111322 50%, #06070a 100%);
         }
         .premium-card-indigo {
-          background: linear-gradient(180deg, rgba(16, 17, 26, 0.7) 0%, rgba(9, 10, 15, 0.9) 100%);
+          background: linear-gradient(180deg, rgba(16, 17, 26, 0.88) 0%, rgba(9, 10, 15, 0.94) 100%);
           border: 1px solid rgba(99, 102, 241, 0.18);
-          box-shadow: 0 15px 35px rgba(0, 0, 0, 0.55), 0 0 15px rgba(99, 102, 241, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.02);
-          backdrop-filter: blur(20px);
-          transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.02);
+          transition: border-color 0.2s ease, transform 0.2s ease;
         }
         .premium-card-indigo:hover {
           border-color: rgba(99, 102, 241, 0.4);
-          box-shadow: 0 20px 45px rgba(99, 102, 241, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.04);
           transform: translateY(-2px);
         }
 
         .premium-card-cyan {
-          background: linear-gradient(180deg, rgba(16, 17, 26, 0.7) 0%, rgba(9, 10, 15, 0.9) 100%);
+          background: linear-gradient(180deg, rgba(16, 17, 26, 0.88) 0%, rgba(9, 10, 15, 0.94) 100%);
           border: 1px solid rgba(6, 182, 212, 0.18);
-          box-shadow: 0 15px 35px rgba(0, 0, 0, 0.55), 0 0 15px rgba(6, 182, 212, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.02);
-          backdrop-filter: blur(20px);
-          transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.02);
+          transition: border-color 0.2s ease, transform 0.2s ease;
         }
         .premium-card-cyan:hover {
           border-color: rgba(6, 182, 212, 0.4);
-          box-shadow: 0 20px 45px rgba(6, 182, 212, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.04);
           transform: translateY(-2px);
         }
 
         .premium-card-purple {
-          background: linear-gradient(180deg, rgba(16, 17, 26, 0.7) 0%, rgba(9, 10, 15, 0.9) 100%);
+          background: linear-gradient(180deg, rgba(16, 17, 26, 0.88) 0%, rgba(9, 10, 15, 0.94) 100%);
           border: 1px solid rgba(168, 85, 247, 0.18);
-          box-shadow: 0 15px 35px rgba(0, 0, 0, 0.55), 0 0 15px rgba(168, 85, 247, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.02);
-          backdrop-filter: blur(20px);
-          transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.02);
+          transition: border-color 0.2s ease, transform 0.2s ease;
         }
         .premium-card-purple:hover {
           border-color: rgba(168, 85, 247, 0.4);
-          box-shadow: 0 20px 45px rgba(168, 85, 247, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.04);
           transform: translateY(-2px);
         }
 
         .premium-card-emerald {
-          background: linear-gradient(180deg, rgba(16, 17, 26, 0.7) 0%, rgba(9, 10, 15, 0.9) 100%);
+          background: linear-gradient(180deg, rgba(16, 17, 26, 0.88) 0%, rgba(9, 10, 15, 0.94) 100%);
           border: 1px solid rgba(16, 185, 129, 0.18);
-          box-shadow: 0 15px 35px rgba(0, 0, 0, 0.55), 0 0 15px rgba(16, 185, 129, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.02);
-          backdrop-filter: blur(20px);
-          transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.02);
+          transition: border-color 0.2s ease, transform 0.2s ease;
         }
         .premium-card-emerald:hover {
           border-color: rgba(16, 185, 129, 0.4);
-          box-shadow: 0 20px 45px rgba(16, 185, 129, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.04);
           transform: translateY(-2px);
         }
 
         .premium-card-amber {
-          background: linear-gradient(180deg, rgba(16, 17, 26, 0.7) 0%, rgba(9, 10, 15, 0.9) 100%);
+          background: linear-gradient(180deg, rgba(16, 17, 26, 0.88) 0%, rgba(9, 10, 15, 0.94) 100%);
           border: 1px solid rgba(245, 158, 11, 0.18);
-          box-shadow: 0 15px 35px rgba(0, 0, 0, 0.55), 0 0 15px rgba(245, 158, 11, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.02);
-          backdrop-filter: blur(20px);
-          transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+          box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.02);
+          transition: border-color 0.2s ease, transform 0.2s ease;
         }
         .premium-card-amber:hover {
           border-color: rgba(245, 158, 11, 0.4);
-          box-shadow: 0 20px 45px rgba(245, 158, 11, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.04);
           transform: translateY(-2px);
         }
 
@@ -269,10 +243,6 @@ export default function Dashboard() {
         transition={{ duration: 0.5 }}
         className="relative overflow-hidden rounded-3xl border border-white/[0.06] premium-hero p-8 md:p-10 shadow-[0_25px_60px_rgba(0,0,0,0.7),inset_0_1px_1px_rgba(255,255,255,0.03)]"
       >
-        {/* Decorative glow orbs */}
-        <div className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-indigo-500/10 blur-[120px]" />
-        <div className="pointer-events-none absolute -bottom-16 -left-16 h-56 w-56 rounded-full bg-purple-500/8 blur-[100px]" />
-
         <div className="relative z-10 flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider text-indigo-300">
@@ -299,17 +269,8 @@ export default function Dashboard() {
             </motion.p>
           </div>
 
-          {/* Live Clock Card */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ delay: 0.4 }}
-            className="flex flex-col items-center gap-1 rounded-2xl border border-white/[0.05] bg-black/45 px-6 sm:px-8 py-4 sm:py-5 backdrop-blur-xl shadow-[inset_0_4px_12px_rgba(0,0,0,0.6)] w-full sm:w-auto sm:min-w-[220px]"
-          >
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Local Time</p>
-            <p className="font-mono text-3xl font-black tracking-wider text-white select-none drop-shadow-[0_2px_8px_rgba(255,255,255,0.05)]">{formatTime(currentTime)}</p>
-            <p className="text-xs text-slate-400/80 font-bold">{formatDate(currentTime)}</p>
-          </motion.div>
+          {/* Isolated Live Clock Card (updates itself without re-rendering Overview) */}
+          <LiveClock />
         </div>
       </motion.section>
 

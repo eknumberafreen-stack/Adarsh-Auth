@@ -26,6 +26,7 @@ router.get('/', asyncHandler(async (req, res) => {
   const search = (req.query.search || '').trim();
   const skip = fetchAll ? 0 : (page - 1) * limit;
 
+  const now = new Date();
   const filter = {
     $and: [
       {
@@ -37,7 +38,7 @@ router.get('/', asyncHandler(async (req, res) => {
                 userId: req.userId,
                 $or: [
                   { expiresAt: null },
-                  { expiresAt: { $gt: new Date() } }
+                  { expiresAt: { $gt: now } }
                 ]
               }
             }
@@ -53,7 +54,8 @@ router.get('/', asyncHandler(async (req, res) => {
 
   const query = Application.find(filter)
     .select('-appSecret')
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .lean();
 
   if (!fetchAll) {
     query.skip(skip).limit(limit);
@@ -61,16 +63,16 @@ router.get('/', asyncHandler(async (req, res) => {
 
   const [applicationsRaw, total] = await Promise.all([
     query,
-    Application.countDocuments(filter)
+    fetchAll ? Promise.resolve(null) : Application.countDocuments(filter)
   ]);
 
-  const applications = applicationsRaw.map(appDoc => {
-    const appObj = appDoc.toObject();
-    const isOwner = appObj.userId.toString() === req.userId.toString();
-    const teamMember = appObj.team?.find(m => m.userId.toString() === req.userId.toString());
+  const reqUserIdStr = req.userId.toString();
+  const applications = applicationsRaw.map(appObj => {
+    const isOwner = appObj.userId.toString() === reqUserIdStr;
+    const teamMember = appObj.team?.find(m => m.userId.toString() === reqUserIdStr);
     const hasManageSettings = isOwner || (
-      teamMember && 
-      (!teamMember.expiresAt || new Date(teamMember.expiresAt) > new Date()) && 
+      teamMember &&
+      (!teamMember.expiresAt || new Date(teamMember.expiresAt) > now) &&
       teamMember.permissions.includes('manage_settings')
     );
     if (!hasManageSettings) {
@@ -79,15 +81,103 @@ router.get('/', asyncHandler(async (req, res) => {
     return appObj;
   });
 
-  res.json({ 
+  const resolvedTotal = fetchAll ? applications.length : total;
+
+  res.json({
     applications,
     pagination: {
-      total,
+      total: resolvedTotal,
       page: fetchAll ? 1 : page,
-      limit: fetchAll ? total : limit,
-      pages: fetchAll ? 1 : Math.max(Math.ceil(total / limit), 1)
+      limit: fetchAll ? resolvedTotal : limit,
+      pages: fetchAll ? 1 : Math.max(Math.ceil(resolvedTotal / limit), 1)
     }
   });
+}));
+
+// Fast aggregated Overview summary (replaces N*3 per-app requests with 1 query!)
+const summaryCache = new Map();
+const SUMMARY_CACHE_TTL_MS = 10_000;
+
+router.get('/summary', asyncHandler(async (req, res) => {
+  const cacheKey = String(req.userId);
+  const cached = summaryCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < SUMMARY_CACHE_TTL_MS) {
+    return res.json(cached.data);
+  }
+
+  const now = new Date();
+  const apps = await Application.find({
+    $or: [
+      { userId: req.userId },
+      {
+        team: {
+          $elemMatch: {
+            userId: req.userId,
+            $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }]
+          }
+        }
+      }
+    ]
+  }).select('_id name status userCount version ownerId createdAt').sort({ createdAt: -1 }).lean();
+
+  const appIds = apps.map((a) => a._id);
+  if (appIds.length === 0) {
+    const empty = {
+      applications: 0,
+      licenses: 0,
+      usedLicenses: 0,
+      users: 0,
+      bannedUsers: 0,
+      sessions: 0,
+      activeSessions: 0,
+      recentApps: []
+    };
+    summaryCache.set(cacheKey, { ts: Date.now(), data: empty });
+    return res.json(empty);
+  }
+
+  const activeWindow = new Date(Date.now() - 45_000);
+  const [licenseAgg, userAgg, totalSessions, activeSessions] = await Promise.all([
+    License.aggregate([
+      { $match: { applicationId: { $in: appIds } } },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          used: { $sum: { $cond: ['$used', 1, 0] } }
+        }
+      }
+    ]),
+    AppUser.aggregate([
+      { $match: { applicationId: { $in: appIds } } },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          banned: { $sum: { $cond: ['$banned', 1, 0] } }
+        }
+      }
+    ]),
+    Session.countDocuments({ applicationId: { $in: appIds } }),
+    Session.countDocuments({ applicationId: { $in: appIds }, lastHeartbeat: { $gte: activeWindow } })
+  ]);
+
+  const data = {
+    applications: apps.length,
+    licenses: licenseAgg[0]?.total || 0,
+    usedLicenses: licenseAgg[0]?.used || 0,
+    users: userAgg[0]?.total || 0,
+    bannedUsers: userAgg[0]?.banned || 0,
+    sessions: totalSessions,
+    activeSessions,
+    recentApps: apps.slice(0, 5)
+  };
+
+  if (summaryCache.size > 500) {
+    summaryCache.clear();
+  }
+  summaryCache.set(cacheKey, { ts: Date.now(), data });
+  res.json(data);
 }));
 
 // Get single application with credentials

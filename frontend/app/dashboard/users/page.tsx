@@ -305,6 +305,7 @@ export default function Users() {
   const [limit, setLimit] = useState(10)
   const [onlineUsers, setOnlineUsers] = useState<Record<string, string | null>>({})
   const onlineIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  const pollingRef = useRef(false)
   const latestReqIdRef = useRef(0)
 
   // Mass Selection State
@@ -431,17 +432,25 @@ export default function Users() {
       setSelectAllMatching(false)
       loadUsers(1, searchTerm, statusFilter, limit)
     }, delay)
-    pollOnlineStatus()
+    if (document.visibilityState === 'visible') pollOnlineStatus()
     if (onlineIntervalRef.current) clearInterval(onlineIntervalRef.current)
-    onlineIntervalRef.current = setInterval(pollOnlineStatus, 5000)
+    onlineIntervalRef.current = setInterval(() => {
+      if (document.visibilityState === 'visible') pollOnlineStatus()
+    }, 5000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') pollOnlineStatus()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     return () => {
       clearTimeout(timer)
       if (onlineIntervalRef.current) clearInterval(onlineIntervalRef.current)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [selectedApp?._id, searchTerm, statusFilter, limit])
 
   const pollOnlineStatus = async () => {
-    if (!selectedApp?._id) return
+    if (!selectedApp?._id || pollingRef.current) return
+    pollingRef.current = true
     try {
       const res = await api.get(`/users/application/${selectedApp._id}/online-status`)
       const map: Record<string, string | null> = {}
@@ -450,6 +459,7 @@ export default function Users() {
       })
       setOnlineUsers(map)
     } catch { /* silent fail */ }
+    finally { pollingRef.current = false }
   }
 
   const loadUsers = async (page = currentPage, search = searchTerm, status = statusFilter, pageLimit = limit) => {

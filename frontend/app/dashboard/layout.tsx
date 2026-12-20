@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useRouter, usePathname } from 'next/navigation'
 import { useAuthStore, useAppStore } from '@/lib/store'
 import api, {
@@ -9,7 +10,6 @@ import api, {
   isRefreshAuthRejection,
   refreshAccessToken,
 } from '@/lib/api'
-import { motion, AnimatePresence } from 'framer-motion'
 import toast from 'react-hot-toast'
 import ParticleField from '@/components/ParticleField'
 import AppSelector from '@/components/AppSelector'
@@ -42,13 +42,12 @@ function DashboardBackdrop() {
   return (
     <>
       <ParticleField
-        className="pointer-events-none fixed inset-0 opacity-60"
+        className="pointer-events-none fixed inset-0 opacity-50"
         particleColor="rgba(161, 161, 170, 0.16)"
         lineColor="rgba(99, 102, 241, 0.12)"
-        count={60}
+        count={28}
       />
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top_left,rgba(79,70,229,0.12),transparent_24%),radial-gradient(circle_at_bottom_right,rgba(39,39,42,0.24),transparent_26%)]" />
-      <div className="pointer-events-none fixed left-1/2 top-0 h-[420px] w-[620px] -translate-x-1/2 rounded-full bg-indigo-500/8 blur-[160px]" />
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_top_left,rgba(79,70,229,0.12),transparent_28%),radial-gradient(circle_at_top_center,rgba(99,102,241,0.08),transparent_42%),radial-gradient(circle_at_bottom_right,rgba(39,39,42,0.24),transparent_28%)]" />
     </>
   )
 }
@@ -127,8 +126,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       }
 
       if (accessToken) {
-        await fetchFreshProfile()
+        // Render shell immediately for instant first paint; sync fresh profile in background
         if (active) setCheckingSession(false)
+        void fetchFreshProfile()
         return
       }
 
@@ -264,15 +264,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="relative min-h-screen text-white">
       <style dangerouslySetInnerHTML={{__html: `
-        @keyframes subtle-glow {
-          0%, 100% { filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.2)); }
-          50% { filter: drop-shadow(0 0 25px rgba(56, 189, 248, 0.45)); }
-        }
-        .animate-subtle-glow {
-          animation: subtle-glow 4s ease-in-out infinite;
-        }
         .aside-glass {
-          background: linear-gradient(180deg, rgba(8, 9, 13, 0.95) 0%, rgba(4, 4, 6, 0.98) 100%);
+          background: linear-gradient(180deg, rgba(8, 9, 13, 0.96) 0%, rgba(4, 4, 6, 0.98) 100%);
         }
         .nav-glow-item {
           position: relative;
@@ -306,15 +299,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           }`}
         >
           <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-5">
-            <button type="button" onClick={() => router.push('/dashboard')} className="flex items-center gap-3 text-left group">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-500 text-slate-950 shadow-lg shadow-sky-500/25 group-hover:scale-105 group-hover:rotate-6 transition-all duration-300 animate-subtle-glow">
-                <CubeIcon className="h-5 w-5 text-white animate-pulse" />
+            <Link href="/dashboard" prefetch={true} className="flex items-center gap-3 text-left group">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-500 text-slate-950 shadow-lg shadow-sky-500/25 group-hover:scale-105 transition-transform duration-200">
+                <CubeIcon className="h-5 w-5 text-white" />
               </div>
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-sky-400/80">Control Center</p>
                 <p className="text-xl font-black text-white tracking-wide group-hover:text-indigo-200 transition-colors">Adarsh Auth</p>
               </div>
-            </button>
+            </Link>
             <button className="rounded-xl border border-white/10 p-2 text-slate-400 lg:hidden" onClick={() => setMobileOpen(false)}>
               <XMarkIcon className="h-5 w-5" />
             </button>
@@ -364,21 +357,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     {items.map((item) => {
                       const active = pathname === item.href
                       return (
-                        <button
-                          type="button"
+                        <Link
+                          href={item.href}
+                          prefetch={true}
                           key={item.name}
-                          onClick={() => router.push(item.href)}
-                          className={`nav-glow-item flex w-full items-center gap-3.5 rounded-xl px-4 py-3 text-sm transition-all relative ${
+                          className={`nav-glow-item flex w-full items-center gap-3.5 rounded-xl px-4 py-3 text-sm transition-colors duration-150 relative ${
                             active
                               ? 'active-item border border-indigo-500/20 bg-indigo-500/10 text-indigo-100 shadow-[0_4px_20px_rgba(99,102,241,0.08)] font-semibold'
                               : 'border border-transparent text-slate-400 hover:text-white hover:bg-white/[0.03] font-medium'
                           }`}
                         >
-                          <item.icon className={`h-5 w-5 flex-shrink-0 transition-colors duration-200 ${
-                            active ? 'text-indigo-400' : 'text-slate-400 group-hover:text-white'
+                          <item.icon className={`h-5 w-5 flex-shrink-0 transition-colors duration-150 ${
+                            active ? 'text-indigo-400' : 'text-slate-400'
                           }`} />
                           <span className="tracking-wide">{item.name}</span>
-                        </button>
+                        </Link>
                       )
                     })}
                   </div>
@@ -425,29 +418,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     Operational
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => router.push('/dashboard/profile')}
-                  className="flex h-11 w-11 items-center justify-center rounded-2xl border border-indigo-400/20 bg-indigo-400/10 text-sm font-bold text-indigo-100"
+                <Link
+                  href="/dashboard/profile"
+                  prefetch={true}
+                  className="flex h-11 w-11 items-center justify-center rounded-2xl border border-indigo-400/20 bg-indigo-400/10 text-sm font-bold text-indigo-100 hover:bg-indigo-400/15 transition-colors"
                 >
                   {getAvatarInitial(user?.username ?? null, user?.email ?? '')}
-                </button>
+                </Link>
               </div>
             </div>
           </header>
 
-          <AnimatePresence mode="wait">
-            <motion.main 
-              key={pathname}
-              initial={{ opacity: 0, y: 15 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -15 }}
-              transition={{ duration: 0.3, ease: 'easeOut' }}
-              className="flex-1 px-4 py-6 sm:px-6 lg:px-8"
-            >
-              {children}
-            </motion.main>
-          </AnimatePresence>
+          <main key={pathname} className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+            {children}
+          </main>
 
           <footer className="border-t border-white/10 px-4 py-4 text-center text-xs text-slate-500 sm:px-6 lg:px-8">
            |    © 2026    •    Developed By Adarsh Cheats    •    Dev - Hariom    |

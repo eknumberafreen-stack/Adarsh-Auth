@@ -102,9 +102,17 @@ const verifyUserActionAccess = async (req, res, appUser, requiredPermission) => 
 };
 
 // ─── Get online status for all users of an application ───────────────────────
+const onlineStatusCache = new Map();
+const ONLINE_STATUS_CACHE_TTL_MS = 2_500;
+
 router.get('/application/:applicationId/online-status', verifyAppAccess(), asyncHandler(async (req, res) => {
   const redis = getRedisClient();
   const appId = req.params.applicationId;
+  const now = Date.now();
+  const cached = onlineStatusCache.get(appId);
+  if (cached && now - cached.ts < ONLINE_STATUS_CACHE_TTL_MS) {
+    return res.json({ online: cached.online });
+  }
 
   // Get all users in this app to know which user IDs to check
   const users = await AppUser.find({ applicationId: appId }).select('_id').lean();
@@ -121,7 +129,7 @@ router.get('/application/:applicationId/online-status', verifyAppAccess(), async
       const session = await redis.hGetAll(`sess:${token}`);
       if (!session || !session.lastHeartbeat) continue;
 
-      const timeSince = Date.now() - parseInt(session.lastHeartbeat);
+      const timeSince = now - parseInt(session.lastHeartbeat, 10);
       if (timeSince <= HEARTBEAT_TIMEOUT_MS) {
         onlineUserIds.push({
           userId: user._id.toString(),
@@ -132,6 +140,8 @@ router.get('/application/:applicationId/online-status', verifyAppAccess(), async
     }
   }));
 
+  if (onlineStatusCache.size > 500) onlineStatusCache.clear();
+  onlineStatusCache.set(appId, { ts: now, online: onlineUserIds });
   res.json({ online: onlineUserIds });
 }));
 
@@ -152,7 +162,8 @@ router.get('/application/:applicationId', verifyAppAccess(), asyncHandler(async 
       .populate('createdBy', 'username email')
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(limit),
+      .limit(limit)
+      .lean(),
     AppUser.countDocuments(filter)
   ]);
 

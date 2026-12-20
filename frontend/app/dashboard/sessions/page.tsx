@@ -39,21 +39,36 @@ export default function Sessions() {
   })
 
   useEffect(() => {
-    if (selectedApp?._id) {
-      setSessionsPage(1)
-      setHistoryPage(1)
-      loadSessions()
-      loadHistory(1)
-      const interval = setInterval(() => loadSessions(true), 5000)
-      return () => clearInterval(interval)
+    if (!selectedApp?._id) return
+    setSessionsPage(1)
+    setHistoryPage(1)
+    loadSessions()
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') loadSessions(true)
+    }, 5000)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') loadSessions(true)
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVis)
     }
   }, [selectedApp?._id])
 
   useEffect(() => {
-    if (selectedApp?._id) {
-      loadHistory(historyPage)
-      const interval = setInterval(() => loadHistory(historyPage), 5000)
-      return () => clearInterval(interval)
+    if (!selectedApp?._id) return
+    loadHistory(historyPage)
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') loadHistory(historyPage)
+    }, 15000)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') loadHistory(historyPage)
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVis)
     }
   }, [selectedApp?._id, historyPage])
 
@@ -61,10 +76,13 @@ export default function Sessions() {
     if (!selectedApp?._id) return
     if (!background) setLoading(true)
     try {
-    const res = await api.get(`/sessions/application/${selectedApp._id}`)
-    setSessions(Array.isArray(res.data?.sessions) ? res.data.sessions : [])
-    } catch { toast.error('Failed to load sessions') }
-    finally { if (!background) setLoading(false) }
+      const res = await api.get(`/sessions/application/${selectedApp._id}`)
+      setSessions(Array.isArray(res.data?.sessions) ? res.data.sessions : [])
+    } catch {
+      if (!background) toast.error('Failed to load sessions')
+    } finally {
+      if (!background) setLoading(false)
+    }
   }
 
   const loadHistory = async (page = historyPage) => {

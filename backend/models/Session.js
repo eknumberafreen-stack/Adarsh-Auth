@@ -45,6 +45,7 @@ const sessionSchema = new mongoose.Schema({
 
 // Auto-delete expired sessions
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+sessionSchema.index({ applicationId: 1, lastHeartbeat: -1 });
 
 // Check if session is valid
 sessionSchema.methods.isValid = function() {

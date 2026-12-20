@@ -50,6 +50,8 @@ const appUserSchema = new mongoose.Schema({
 appUserSchema.index({ username: 1, applicationId: 1 }, { unique: true });
 appUserSchema.index({ hwid: 1, applicationId: 1 });
 appUserSchema.index({ applicationId: 1, banned: 1 });
+appUserSchema.index({ applicationId: 1, createdAt: -1 });
+appUserSchema.index({ applicationId: 1, paused: 1, banned: 1, expiryDate: 1 });
 
 appUserSchema.pre('save', async function(next) {
   if (!this.isModified('password')) return next();

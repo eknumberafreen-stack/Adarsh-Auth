@@ -96,6 +96,8 @@ const applicationSchema = new mongoose.Schema({
 
 applicationSchema.index({ userId: 1, name: 1 });
 applicationSchema.index({ ownerId: 1, name: 1 });
+applicationSchema.index({ 'team.userId': 1 });
+applicationSchema.index({ createdAt: -1 });
 
 // Generate secure credentials
 applicationSchema.statics.generateCredentials = function() {

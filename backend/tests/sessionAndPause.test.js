@@ -581,6 +581,7 @@ describe('License upgrades: 4x4 format, mask prefix/wildcards, max-10, discord &
         sort() { return chain; },
         skip() { return chain; },
         limit() { return chain; },
+        lean() { return chain; },
         then(res, rej) { return Promise.resolve(rows).then(res, rej); },
       };
       return chain;

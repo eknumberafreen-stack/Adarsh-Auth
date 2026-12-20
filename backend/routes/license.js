@@ -151,7 +151,8 @@ router.get('/application/:applicationId', verifyAppAccess('manage_licenses'), as
       .populate('createdBy', 'username email')
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(limit),
+      .limit(limit)
+      .lean(),
     License.countDocuments(filter)
   ]);
 

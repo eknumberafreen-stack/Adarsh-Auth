@@ -69,6 +69,7 @@ router.get('/application/:applicationId', verifyAppAccess(), asyncHandler(async 
     });
   });
   
+  const now = Date.now();
   const sessionDetails = await Promise.all(activeTokens.map(async (item) => {
     const { user, token } = item;
     const sessionData = await redis.hGetAll(`sess:${token}`);
@@ -80,9 +81,9 @@ router.get('/application/:applicationId', verifyAppAccess(), asyncHandler(async 
         hwid: sessionData.hwid,
         ip: sessionData.ip,
         ping: sessionData.ping || 'N/A',
-        lastHeartbeat: sessionData.lastHeartbeat ? parseInt(sessionData.lastHeartbeat) : Date.now(),
-        createdAt: Date.now(), 
-        expiresAt: user.expiryDate ? new Date(user.expiryDate).getTime() : Date.now() + 24 * 60 * 60 * 1000
+        lastHeartbeat: sessionData.lastHeartbeat ? parseInt(sessionData.lastHeartbeat, 10) : now,
+        createdAt: now,
+        expiresAt: user.expiryDate ? new Date(user.expiryDate).getTime() : now + 24 * 60 * 60 * 1000
       };
     } else {
       // Clean up orphaned/expired token from user set
@@ -106,18 +107,18 @@ router.get('/application/:applicationId', verifyAppAccess(), asyncHandler(async 
   // Map each group to a single row
   const groupedSessions = Object.values(userGroups).map(sessionsForUser => {
     const first = sessionsForUser[0];
-    
+
     // Sort sessions by heartbeat descending to find the most recently active one
     const sortedSessions = [...sessionsForUser].sort((a, b) => b.lastHeartbeat - a.lastHeartbeat);
     const mostRecent = sortedSessions[0];
 
     // Count only LIVE sessions (heartbeat within 45 seconds)
-    const liveCount = sessionsForUser.filter(s => Date.now() - s.lastHeartbeat < 45000).length;
+    const activeForPing = sessionsForUser.filter(s => now - s.lastHeartbeat < 45000);
+    const liveCount = activeForPing.length;
 
     // Calculate average ping of live sessions (if any), or all sessions otherwise
-    const activeForPing = sessionsForUser.filter(s => Date.now() - s.lastHeartbeat < 45000);
     const targetSessionsForPing = activeForPing.length > 0 ? activeForPing : sessionsForUser;
-    const pings = targetSessionsForPing.map(s => s.ping).filter(p => p && p !== 'N/A').map(p => parseInt(p));
+    const pings = targetSessionsForPing.map(s => s.ping).filter(p => p && p !== 'N/A').map(p => parseInt(p, 10));
     const avgPing = pings.length > 0 ? Math.round(pings.reduce((a, b) => a + b, 0) / pings.length) + ' ms' : 'N/A';
 
     return {

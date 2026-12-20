@@ -49,6 +49,11 @@ const licenseSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 }, { timestamps: true });
 
+// Compound indexes for fast dashboard filtering, sorting & 2-way User↔License sync
+licenseSchema.index({ applicationId: 1, createdAt: -1 });
+licenseSchema.index({ applicationId: 1, used: 1, revoked: 1, blacklisted: 1, paused: 1, createdAt: -1 });
+licenseSchema.index({ usedBy: 1, applicationId: 1 });
+
 // Generate short 16-char (4x4) key by default, or apply custom mask/prefix uniquely
 licenseSchema.statics.generateKey = function(mask) {
   const alphaNum = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';

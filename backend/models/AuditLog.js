@@ -53,5 +53,7 @@ const auditLogSchema = new mongoose.Schema({
 
 // Auto-delete old logs after 90 days
 auditLogSchema.index({ timestamp: 1 }, { expireAfterSeconds: 7776000 });
+// Fast session history queries per application
+auditLogSchema.index({ applicationId: 1, timestamp: -1 });
 
 module.exports = mongoose.model('AuditLog', auditLogSchema);
