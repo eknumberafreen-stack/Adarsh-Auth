@@ -86,7 +86,7 @@ function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onRes
       {open && typeof document !== 'undefined' && createPortal(
         <div
           ref={menuRef}
-          className="fixed w-52 bg-[#11131d]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] overflow-hidden p-1.5 space-y-0.5"
+          className="fixed w-52 max-h-[calc(100vh-24px)] overflow-y-auto bg-[#11131d]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] p-1.5 space-y-0.5"
           style={{
             top: menuPos.openUp ? undefined : menuPos.top,
             bottom: menuPos.openUp ? window.innerHeight - menuPos.top : undefined,
@@ -888,9 +888,9 @@ export default function Users() {
         </div>
 
         {selectedApp?._id && (
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto">
             {/* Search input */}
-            <div className="relative group">
+            <div className="relative group w-full sm:w-64">
               <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-gray-500 group-focus-within:text-indigo-400 transition-colors">
                 <MagnifyingGlassIcon className="w-4 h-4" />
               </div>
@@ -899,7 +899,7 @@ export default function Users() {
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search username, HWID, IP..."
-                className="w-64 pl-10 pr-8 py-2.5 bg-black/45 border border-white/10 rounded-xl text-sm focus:outline-none focus:border-indigo-500/50 transition-all placeholder-gray-500 text-white"
+                className="w-full pl-10 pr-8 py-2.5 bg-black/45 border border-white/10 rounded-xl text-sm focus:outline-none focus:border-indigo-500/50 transition-all placeholder-gray-500 text-white"
               />
               {searchTerm && (
                 <button
@@ -912,39 +912,41 @@ export default function Users() {
               )}
             </div>
 
-            {/* Rows per page */}
-            <select
-              value={limit}
-              onChange={(e) => setLimit(Number(e.target.value))}
-              aria-label="Users per page"
-              className="h-10 px-3 bg-black/45 border border-white/10 rounded-xl text-xs font-bold text-slate-300 focus:outline-none focus:border-indigo-500/50"
-            >
-              <option value={10} className="bg-[#0d0e16]">10 / page</option>
-              <option value={25} className="bg-[#0d0e16]">25 / page</option>
-              <option value={50} className="bg-[#0d0e16]">50 / page</option>
-              <option value={100} className="bg-[#0d0e16]">100 / page</option>
-            </select>
+            <div className="grid grid-cols-3 sm:flex sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
+              {/* Rows per page */}
+              <select
+                value={limit}
+                onChange={(e) => setLimit(Number(e.target.value))}
+                aria-label="Users per page"
+                className="h-10 w-full sm:w-auto px-2.5 sm:px-3 bg-black/45 border border-white/10 rounded-xl text-xs font-bold text-slate-300 focus:outline-none focus:border-indigo-500/50"
+              >
+                <option value={10} className="bg-[#0d0e16]">10 / page</option>
+                <option value={25} className="bg-[#0d0e16]">25 / page</option>
+                <option value={50} className="bg-[#0d0e16]">50 / page</option>
+                <option value={100} className="bg-[#0d0e16]">100 / page</option>
+              </select>
 
-            <button
-              type="button"
-              onClick={() => { setShowIpBansModal(true); loadIpBans() }}
-              className="px-4 py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-bold uppercase tracking-wider text-rose-300 transition-all flex items-center gap-2"
-            >
-              <ShieldExclamationIcon className="w-4 h-4" />
-              IP Bans
-              {ipBans.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-rose-500/25 text-[10px] font-black text-rose-200">
-                  {ipBans.length}
-                </span>
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => { setShowIpBansModal(true); loadIpBans() }}
+                className="h-10 px-3 sm:px-4 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-bold uppercase tracking-wider text-rose-300 transition-all flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap"
+              >
+                <ShieldExclamationIcon className="w-4 h-4 shrink-0" />
+                <span>IP Bans</span>
+                {ipBans.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-rose-500/25 text-[10px] font-black text-rose-200">
+                    {ipBans.length}
+                  </span>
+                )}
+              </button>
 
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center gap-2"
-            >
-              <PlusIcon className="w-4 h-4" /> Create User
-            </button>
+              <button
+                onClick={() => setShowCreateModal(true)}
+                className="h-10 px-3 sm:px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold uppercase tracking-wider text-white shadow-[0_0_15px_rgba(99,102,241,0.2)] hover:shadow-[0_0_20px_rgba(99,102,241,0.35)] transition-all flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap"
+              >
+                <PlusIcon className="w-4 h-4 shrink-0" /> <span>Create User</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -1046,224 +1048,365 @@ export default function Users() {
             </div>
           ) : (
             <div className="premium-card-indigo rounded-2xl overflow-hidden p-0">
-              <div className="overflow-x-auto">
               {(() => {
                 const showCreatedBy = selectedApp?.team?.length > 0 || users.some(u => u.createdBy)
-                return (
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-white/[0.06] bg-white/[0.015]">
-                        <th className="pl-5 pr-2 py-4 w-10">
-                          <div className="inline-flex items-center">
-                            <GlassCheckbox
-                              checked={allOnPageSelected || selectAllMatching}
-                              indeterminate={someOnPageSelected}
-                              onChange={toggleSelectAllOnPage}
-                              ariaLabel="Select all users on this page"
-                              title="Select all on this page"
-                            />
-                          </div>
-                        </th>
-                        <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Username</th>
-                        <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Status</th>
-                        <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">HWID</th>
-                        <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created</th>
-                        <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Last Login</th>
-                        <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Last IP</th>
-                        <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Expiry</th>
-                        {showCreatedBy && (
-                          <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created By</th>
-                        )}
-                        <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">HWID Lock</th>
-                        <th className="px-4 py-4" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.04]">
-                      {users.map((user: any, i: number) => {
-                        const isRowSelected = selectAllMatching || selectedUserIds.includes(user._id)
-                        return (
-                          <motion.tr
-                            initial={{ opacity: 0, x: -10 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            transition={{ duration: 0.25, delay: Math.min(i * 0.02, 0.25) }}
-                            key={user._id}
-                            className={`transition-colors ${
-                              isRowSelected ? 'bg-indigo-500/[0.08] hover:bg-indigo-500/[0.12]' : 'hover:bg-white/[0.02]'
-                            }`}
-                          >
-                            {/* Checkbox */}
-                            <td className="pl-5 pr-2 py-4">
-                              <GlassCheckbox
-                                checked={isRowSelected}
-                                onChange={() => toggleSelectUser(user._id)}
-                                ariaLabel={`Select user ${user.username}`}
-                              />
-                            </td>
 
-                            {/* Username */}
-                            <td className="px-4 py-4">
-                              <div className="flex items-center gap-2.5">
-                                {onlineUsers[user._id] !== undefined && (
-                                  <span className="relative flex h-2 w-2 shrink-0">
-                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
-                                  </span>
-                                )}
-                                <span className="font-bold text-slate-200 text-sm">{user.username}</span>
-                                {onlineUsers[user._id] !== undefined && (
-                                  <span className="text-xs text-emerald-400/80 font-bold ml-1">
-                                    {onlineUsers[user._id] ? `${onlineUsers[user._id]}ms` : 'Live'}
-                                  </span>
+                const renderUserStatusBadge = (user: any) => {
+                  if (user.banned) {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/20 text-xs font-bold text-rose-300 uppercase tracking-wider">
+                        <NoSymbolIcon className="w-3.5 h-3.5 text-rose-400" />
+                        Banned
+                      </span>
+                    )
+                  }
+                  if (user.paused) {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-xs font-bold text-purple-300 uppercase tracking-wider">
+                        <PauseCircleIcon className="w-3.5 h-3.5 text-purple-400" />
+                        Paused
+                      </span>
+                    )
+                  }
+                  if (user.expiryDate && new Date(user.expiryDate) < new Date()) {
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs font-bold text-amber-300 uppercase tracking-wider">
+                        <ClockIcon className="w-3.5 h-3.5 text-amber-400" />
+                        Expired
+                      </span>
+                    )
+                  }
+                  return (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-xs font-bold text-emerald-300 uppercase tracking-wider">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      Active
+                    </span>
+                  )
+                }
+
+                const renderUserExpiry = (user: any) => {
+                  if (!user.paused) {
+                    return formatToDDMMYYYY(user.expiryDate, 'Lifetime', true)
+                  }
+                  if (typeof user.pausedRemainingMs === 'number') {
+                    return (
+                      <span
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-200"
+                        title={
+                          user.pausedRemainingMs > 0
+                            ? `Time frozen while paused. Unpausing right now sets expiry to ${formatToDDMMYYYY(new Date(Date.now() + user.pausedRemainingMs).toISOString(), 'Lifetime', true)}`
+                            : 'Paused with 0m remaining'
+                        }
+                      >
+                        Frozen · {formatFrozenRemaining(user.pausedRemainingMs)}
+                      </span>
+                    )
+                  }
+                  if (user.pausedRemainingMs === null && !user.pausedExpiry) {
+                    return <span className="text-purple-200">Lifetime (Frozen)</span>
+                  }
+                  return formatToDDMMYYYY(user.pausedExpiry, 'Lifetime', true)
+                }
+
+                const renderHwidLockBadge = (user: any) =>
+                  user.hwidAffected ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-xs font-bold text-indigo-300 uppercase tracking-wider">
+                      <CpuChipIcon className="w-3.5 h-3.5 text-indigo-400" />
+                      Yes
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-500/10 border border-slate-500/20 text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      No
+                    </span>
+                  )
+
+                const copyUserHwid = (hwid?: string | null) => {
+                  if (!hwid) return
+                  navigator.clipboard.writeText(hwid)
+                  toast.success('HWID copied!')
+                }
+
+                return (
+                  <>
+                    {/* Mobile Card View (< md) */}
+                    <div className="md:hidden">
+                      <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06] bg-white/[0.02]">
+                        <div className="flex items-center gap-2.5">
+                          <GlassCheckbox
+                            checked={allOnPageSelected || selectAllMatching}
+                            indeterminate={someOnPageSelected}
+                            onChange={toggleSelectAllOnPage}
+                            ariaLabel="Select all users on this page"
+                            title="Select all on this page"
+                          />
+                          <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                            Select all on page ({users.length})
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          {currentPage}/{totalPages || 1}
+                        </span>
+                      </div>
+
+                      <div className="divide-y divide-white/[0.06]">
+                        {users.map((user: any) => {
+                          const isRowSelected = selectAllMatching || selectedUserIds.includes(user._id)
+                          return (
+                            <div
+                              key={user._id}
+                              className={`p-4 space-y-3 transition-colors ${
+                                isRowSelected ? 'bg-indigo-500/[0.08]' : ''
+                              }`}
+                            >
+                              {/* Top Row: Checkbox + Username + Online + Status + Menu */}
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <GlassCheckbox
+                                    checked={isRowSelected}
+                                    onChange={() => toggleSelectUser(user._id)}
+                                    ariaLabel={`Select user ${user.username}`}
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      {onlineUsers[user._id] !== undefined && (
+                                        <span className="relative flex h-2 w-2 shrink-0">
+                                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
+                                        </span>
+                                      )}
+                                      <span className="font-bold text-slate-100 text-sm truncate max-w-[140px]">
+                                        {user.username}
+                                      </span>
+                                      {onlineUsers[user._id] !== undefined && (
+                                        <span className="text-[11px] text-emerald-400/90 font-bold">
+                                          {onlineUsers[user._id] ? `${onlineUsers[user._id]}ms` : 'Live'}
+                                        </span>
+                                      )}
+                                      {renderUserStatusBadge(user)}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <UserMenu
+                                  user={user}
+                                  onEdit={openEditModal}
+                                  onBan={softBan}
+                                  onPermanentBan={openBanModal}
+                                  onUnban={unbanUser}
+                                  onPause={pauseUser}
+                                  onResetHwid={resetHwid}
+                                  onDelete={deleteUser}
+                                  onForceClose={forceCloseUser}
+                                />
+                              </div>
+
+                              {/* Detail Grid */}
+                              <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-xl border border-white/[0.06] bg-black/30 p-3 text-xs">
+                                <div className="col-span-2 flex items-center justify-between gap-2 pb-2 border-b border-white/[0.05]">
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Expiry</span>
+                                  <span className="font-semibold text-slate-200 text-right">{renderUserExpiry(user)}</span>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">HWID</p>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyUserHwid(user.hwid)}
+                                    className="font-mono text-[11px] text-slate-300 hover:text-indigo-400 transition-colors truncate block max-w-full text-left"
+                                    title={user.hwid ? 'Tap to copy full HWID' : undefined}
+                                  >
+                                    {user.hwid ? `${user.hwid.substring(0, 12)}…` : 'Not set'}
+                                  </button>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">HWID Lock</p>
+                                  <div>{renderHwidLockBadge(user)}</div>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Last IP</p>
+                                  <p className="font-mono text-[11px] text-slate-300 truncate">{user.lastIp || 'N/A'}</p>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Last Login</p>
+                                  <p className="text-[11px] font-medium text-slate-300 truncate">
+                                    {formatToDDMMYYYY(user.lastLogin, 'Never', true)}
+                                  </p>
+                                </div>
+
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Created</p>
+                                  <p className="text-[11px] font-medium text-slate-300 truncate">
+                                    {formatToDDMMYYYY(user.createdAt, 'Unknown', true)}
+                                  </p>
+                                </div>
+
+                                {showCreatedBy && (
+                                  <div className="min-w-0">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Created By</p>
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/25 text-[10px] font-bold text-indigo-300 uppercase tracking-wider">
+                                      {getCreatorDisplay(user.createdBy, selectedApp?.userId)}
+                                    </span>
+                                  </div>
                                 )}
                               </div>
-                            </td>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
 
-                            {/* Status */}
-                            <td className="px-4 py-4">
-                              {user.banned ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/20 text-xs font-bold text-rose-300 uppercase tracking-wider">
-                                  <NoSymbolIcon className="w-3.5 h-3.5 text-rose-400" />
-                                  Banned
-                                </span>
-                              ) : user.paused ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-xs font-bold text-purple-300 uppercase tracking-wider">
-                                  <PauseCircleIcon className="w-3.5 h-3.5 text-purple-400" />
-                                  Paused
-                                </span>
-                              ) : user.expiryDate && new Date(user.expiryDate) < new Date() ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-xs font-bold text-amber-300 uppercase tracking-wider">
-                                  <ClockIcon className="w-3.5 h-3.5 text-amber-400" />
-                                  Expired
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-xs font-bold text-emerald-300 uppercase tracking-wider">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                                  Active
-                                </span>
-                              )}
-                            </td>
-
-                            {/* HWID */}
-                            <td className="px-4 py-4 font-mono text-xs text-slate-400">
-                              <button
-                                onClick={() => {
-                                  if (user.hwid) {
-                                    navigator.clipboard.writeText(user.hwid)
-                                    toast.success('HWID copied!')
-                                  }
-                                }}
-                                className="hover:text-indigo-400 transition-colors cursor-pointer text-left"
-                                title="Click to copy full HWID"
-                              >
-                                {user.hwid ? `${user.hwid.substring(0, 12)}…` : 'Not set'}
-                              </button>
-                            </td>
-
-                            {/* Created */}
-                            <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
-                              {formatToDDMMYYYY(user.createdAt, 'Unknown', true)}
-                            </td>
-
-                            {/* Last Login */}
-                            <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
-                              {formatToDDMMYYYY(user.lastLogin, 'Never', true)}
-                            </td>
-
-                            {/* Last IP */}
-                            <td className="px-4 py-4 text-xs font-mono text-slate-400">
-                              {user.lastIp || 'N/A'}
-                            </td>
-
-                            {/* Expiry */}
-                            <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
-                              {user.paused ? (
-                                typeof user.pausedRemainingMs === 'number' ? (
-                                  <span
-                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-200"
-                                    title={
-                                      user.pausedRemainingMs > 0
-                                        ? `Time frozen while paused. Unpausing right now sets expiry to ${formatToDDMMYYYY(new Date(Date.now() + user.pausedRemainingMs).toISOString(), 'Lifetime', true)}`
-                                        : 'Paused with 0m remaining'
-                                    }
-                                  >
-                                    Frozen · {formatFrozenRemaining(user.pausedRemainingMs)}
-                                  </span>
-                                ) : user.pausedRemainingMs === null && !user.pausedExpiry ? (
-                                  <span className="text-purple-200">Lifetime (Frozen)</span>
-                                ) : (
-                                  formatToDDMMYYYY(user.pausedExpiry, 'Lifetime', true)
-                                )
-                              ) : (
-                                formatToDDMMYYYY(user.expiryDate, 'Lifetime', true)
-                              )}
-                            </td>
-
-                            {/* Created By */}
+                    {/* Desktop Table View (>= md) */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-white/[0.06] bg-white/[0.015]">
+                            <th className="pl-5 pr-2 py-4 w-10">
+                              <div className="inline-flex items-center">
+                                <GlassCheckbox
+                                  checked={allOnPageSelected || selectAllMatching}
+                                  indeterminate={someOnPageSelected}
+                                  onChange={toggleSelectAllOnPage}
+                                  ariaLabel="Select all users on this page"
+                                  title="Select all on this page"
+                                />
+                              </div>
+                            </th>
+                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Username</th>
+                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Status</th>
+                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">HWID</th>
+                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created</th>
+                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Last Login</th>
+                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Last IP</th>
+                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Expiry</th>
                             {showCreatedBy && (
-                              <td className="px-4 py-4">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-300 uppercase tracking-wider">
-                                  {getCreatorDisplay(user.createdBy, selectedApp?.userId)}
-                                </span>
-                              </td>
+                              <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created By</th>
                             )}
+                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">HWID Lock</th>
+                            <th className="px-4 py-4" />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.04]">
+                          {users.map((user: any, i: number) => {
+                            const isRowSelected = selectAllMatching || selectedUserIds.includes(user._id)
+                            return (
+                              <motion.tr
+                                initial={{ opacity: 0, x: -10 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                transition={{ duration: 0.25, delay: Math.min(i * 0.02, 0.25) }}
+                                key={user._id}
+                                className={`transition-colors ${
+                                  isRowSelected ? 'bg-indigo-500/[0.08] hover:bg-indigo-500/[0.12]' : 'hover:bg-white/[0.02]'
+                                }`}
+                              >
+                                <td className="pl-5 pr-2 py-4">
+                                  <GlassCheckbox
+                                    checked={isRowSelected}
+                                    onChange={() => toggleSelectUser(user._id)}
+                                    ariaLabel={`Select user ${user.username}`}
+                                  />
+                                </td>
 
-                            {/* HWID Lock */}
-                            <td className="px-4 py-4">
-                              {user.hwidAffected ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-xs font-bold text-indigo-300 uppercase tracking-wider">
-                                  <CpuChipIcon className="w-3.5 h-3.5 text-indigo-400" />
-                                  Yes
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-500/10 border border-slate-500/20 text-xs font-bold text-slate-400 uppercase tracking-wider">
-                                  No
-                                </span>
-                              )}
-                            </td>
+                                <td className="px-4 py-4">
+                                  <div className="flex items-center gap-2.5">
+                                    {onlineUsers[user._id] !== undefined && (
+                                      <span className="relative flex h-2 w-2 shrink-0">
+                                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
+                                      </span>
+                                    )}
+                                    <span className="font-bold text-slate-200 text-sm">{user.username}</span>
+                                    {onlineUsers[user._id] !== undefined && (
+                                      <span className="text-xs text-emerald-400/80 font-bold ml-1">
+                                        {onlineUsers[user._id] ? `${onlineUsers[user._id]}ms` : 'Live'}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
 
-                            {/* Action Menu */}
-                            <td className="px-4 py-4 text-right">
-                              <UserMenu
-                                user={user}
-                                onEdit={openEditModal}
-                                onBan={softBan}
-                                onPermanentBan={openBanModal}
-                                onUnban={unbanUser}
-                                onPause={pauseUser}
-                                onResetHwid={resetHwid}
-                                onDelete={deleteUser}
-                                onForceClose={forceCloseUser}
-                              />
-                            </td>
-                          </motion.tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
+                                <td className="px-4 py-4">{renderUserStatusBadge(user)}</td>
+
+                                <td className="px-4 py-4 font-mono text-xs text-slate-400">
+                                  <button
+                                    onClick={() => copyUserHwid(user.hwid)}
+                                    className="hover:text-indigo-400 transition-colors cursor-pointer text-left"
+                                    title="Click to copy full HWID"
+                                  >
+                                    {user.hwid ? `${user.hwid.substring(0, 12)}…` : 'Not set'}
+                                  </button>
+                                </td>
+
+                                <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
+                                  {formatToDDMMYYYY(user.createdAt, 'Unknown', true)}
+                                </td>
+
+                                <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
+                                  {formatToDDMMYYYY(user.lastLogin, 'Never', true)}
+                                </td>
+
+                                <td className="px-4 py-4 text-xs font-mono text-slate-400">
+                                  {user.lastIp || 'N/A'}
+                                </td>
+
+                                <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
+                                  {renderUserExpiry(user)}
+                                </td>
+
+                                {showCreatedBy && (
+                                  <td className="px-4 py-4">
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-300 uppercase tracking-wider">
+                                      {getCreatorDisplay(user.createdBy, selectedApp?.userId)}
+                                    </span>
+                                  </td>
+                                )}
+
+                                <td className="px-4 py-4">{renderHwidLockBadge(user)}</td>
+
+                                <td className="px-4 py-4 text-right">
+                                  <UserMenu
+                                    user={user}
+                                    onEdit={openEditModal}
+                                    onBan={softBan}
+                                    onPermanentBan={openBanModal}
+                                    onUnban={unbanUser}
+                                    onPause={pauseUser}
+                                    onResetHwid={resetHwid}
+                                    onDelete={deleteUser}
+                                    onForceClose={forceCloseUser}
+                                  />
+                                </td>
+                              </motion.tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )
               })()}
-              </div>
 
               {/* Pagination Controls */}
-              <div className="flex items-center justify-between px-6 py-4 bg-black/20 border-t border-white/5">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-6 py-3.5 sm:py-4 bg-black/20 border-t border-white/5">
                 <button
                   onClick={() => handlePageChange(currentPage - 1)}
                   disabled={currentPage === 1}
-                  className="px-5 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-gray-300 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                  className="px-3.5 sm:px-5 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-gray-300 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                 >
                   Previous
                 </button>
 
-                <div className="text-xs font-medium text-gray-500">
-                  Showing page <span className="text-gray-200">{currentPage}</span> of <span className="text-gray-200">{totalPages || 1}</span>
-                  <span className="mx-2 text-slate-700">•</span>
+                <div className="text-[11px] sm:text-xs font-medium text-gray-500 text-center">
+                  Page <span className="text-gray-200">{currentPage}</span> of <span className="text-gray-200">{totalPages || 1}</span>
+                  <span className="mx-1.5 sm:mx-2 text-slate-700">•</span>
                   <span className="text-gray-300">{totalUsers}</span> users
                 </div>
 
                 <button
                   onClick={() => handlePageChange(currentPage + 1)}
                   disabled={currentPage === totalPages || totalPages === 0}
-                  className="px-5 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-gray-300 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                  className="px-3.5 sm:px-5 py-2 rounded-xl bg-white/5 border border-white/10 text-xs font-bold text-gray-300 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
                 >
                   Next
                 </button>
@@ -1275,34 +1418,43 @@ export default function Users() {
 
       {/* ── Floating Mass-Action Bar ───────────────────────────────────────── */}
       {effectiveSelectedCount > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 lg:left-[calc(50%+145px)] z-40 w-[calc(100%-2rem)] max-w-4xl">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-500/35 bg-[#0c0e18]/95 backdrop-blur-2xl px-4 py-3 shadow-[0_20px_60px_rgba(0,0,0,0.9),0_0_30px_rgba(99,102,241,0.2)]">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/20 border border-indigo-500/35 text-indigo-300">
-                <CheckIcon className="w-4 h-4 stroke-[2.5]" />
-              </span>
-              <div>
-                <p className="text-xs font-black text-white uppercase tracking-wider">
-                  {effectiveSelectedCount} User{effectiveSelectedCount === 1 ? '' : 's'} Selected
-                </p>
-                <button
-                  type="button"
-                  onClick={clearSelection}
-                  className="text-[11px] font-semibold text-slate-400 hover:text-white transition-colors"
-                >
-                  Deselect all
-                </button>
+        <div className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 lg:left-[calc(50%+145px)] z-40 w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-4xl">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 rounded-2xl border border-indigo-500/35 bg-[#0c0e18]/95 backdrop-blur-2xl px-3.5 py-3 sm:px-4 max-h-[45vh] overflow-y-auto shadow-[0_20px_60px_rgba(0,0,0,0.9),0_0_30px_rgba(99,102,241,0.2)]">
+            <div className="flex items-center justify-between sm:justify-start gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/20 border border-indigo-500/35 text-indigo-300">
+                  <CheckIcon className="w-4 h-4 stroke-[2.5]" />
+                </span>
+                <div>
+                  <p className="text-xs font-black text-white uppercase tracking-wider">
+                    {effectiveSelectedCount} User{effectiveSelectedCount === 1 ? '' : 's'} Selected
+                  </p>
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    className="hidden sm:inline-block text-[11px] font-semibold text-slate-400 hover:text-white transition-colors"
+                  >
+                    Deselect all
+                  </button>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={clearSelection}
+                className="sm:hidden text-[11px] font-bold text-slate-300 hover:text-white px-2.5 py-1 rounded-lg bg-white/5 border border-white/10"
+              >
+                Clear
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
               <button
                 type="button"
                 disabled={bulkProcessing}
                 onClick={() => executeBulkAction('pause', {}, 'Paused selected users')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50"
               >
-                <PauseCircleIcon className="w-4 h-4" />
+                <PauseCircleIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Pause
               </button>
 
@@ -1310,9 +1462,9 @@ export default function Users() {
                 type="button"
                 disabled={bulkProcessing}
                 onClick={() => executeBulkAction('unpause', {}, 'Unpaused selected users')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50"
               >
-                <PlayCircleIcon className="w-4 h-4" />
+                <PlayCircleIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Unpause
               </button>
 
@@ -1330,9 +1482,9 @@ export default function Users() {
                     successLabel: 'HWIDs reset',
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 text-sky-300 text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 text-sky-300 text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50 whitespace-nowrap"
               >
-                <ArrowPathIcon className="w-4 h-4" />
+                <ArrowPathIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Reset HWID
               </button>
 
@@ -1340,9 +1492,9 @@ export default function Users() {
                 type="button"
                 disabled={bulkProcessing}
                 onClick={() => setShowExtendModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-200 text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50 whitespace-nowrap"
               >
-                <ClockIcon className="w-4 h-4" />
+                <ClockIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Add Time
               </button>
 
@@ -1360,9 +1512,9 @@ export default function Users() {
                     successLabel: 'Crash command sent',
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50"
               >
-                <BoltSlashIcon className="w-4 h-4" />
+                <BoltSlashIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Crash
               </button>
 
@@ -1380,9 +1532,9 @@ export default function Users() {
                     successLabel: 'Users soft-banned',
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/25 text-orange-300 text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/25 text-orange-300 text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50"
               >
-                <NoSymbolIcon className="w-4 h-4" />
+                <NoSymbolIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Ban
               </button>
 
@@ -1390,9 +1542,9 @@ export default function Users() {
                 type="button"
                 disabled={bulkProcessing}
                 onClick={openBulkBanModal}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50 whitespace-nowrap"
               >
-                <ShieldExclamationIcon className="w-4 h-4" />
+                <ShieldExclamationIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Full Ban
               </button>
 
@@ -1400,9 +1552,9 @@ export default function Users() {
                 type="button"
                 disabled={bulkProcessing}
                 onClick={() => executeBulkAction('unban', {}, 'Unbanned selected users')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50"
               >
-                <CheckBadgeIcon className="w-4 h-4" />
+                <CheckBadgeIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Unban
               </button>
 
@@ -1420,9 +1572,9 @@ export default function Users() {
                     successLabel: 'Deleted selected users',
                   })
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600/80 hover:bg-red-500 border border-red-500/40 text-white text-xs font-bold transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-red-600/80 hover:bg-red-500 border border-red-500/40 text-white text-[11px] sm:text-xs font-bold transition-all disabled:opacity-50"
               >
-                <TrashIcon className="w-4 h-4" />
+                <TrashIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 Delete
               </button>
             </div>

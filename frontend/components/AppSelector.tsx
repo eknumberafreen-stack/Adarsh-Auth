@@ -66,7 +66,7 @@ export default function AppSelector() {
   const activeIsPaused = selectedApp?.status === 'paused'
 
   return (
-    <div ref={containerRef} className="relative z-50 flex items-center gap-2.5">
+    <div ref={containerRef} className="relative z-50 flex w-full sm:w-auto items-center gap-2.5">
       <span className="hidden xl:inline-block text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500 whitespace-nowrap">
         Application
       </span>
@@ -76,7 +76,7 @@ export default function AppSelector() {
         onClick={() => setOpen((prev) => !prev)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`group flex items-center gap-2.5 h-10 rounded-xl border px-3 text-left transition-all duration-200 min-w-[200px] sm:min-w-[240px] max-w-[300px] ${
+        className={`group flex w-full sm:w-auto items-center gap-2.5 h-10 rounded-xl border px-3 text-left transition-all duration-200 sm:min-w-[240px] sm:max-w-[300px] ${
           open
             ? 'border-indigo-500/60 bg-[#121422] shadow-[0_0_24px_rgba(99,102,241,0.2)]'
             : 'border-white/10 bg-white/[0.04] hover:border-indigo-500/40 hover:bg-white/[0.07]'
@@ -108,7 +108,7 @@ export default function AppSelector() {
       {open && (
         <div
           role="listbox"
-          className="absolute left-0 sm:left-auto sm:right-0 lg:left-0 top-[calc(100%+8px)] w-[300px] sm:w-[350px] rounded-2xl border border-white/10 bg-[#0b0d16]/95 backdrop-blur-2xl shadow-[0_24px_70px_rgba(0,0,0,0.85),0_0_30px_rgba(99,102,241,0.12)] overflow-hidden"
+          className="absolute left-0 sm:left-auto sm:right-0 lg:left-0 top-[calc(100%+8px)] w-full sm:w-[350px] max-w-[calc(100vw-2rem)] rounded-2xl border border-white/15 bg-[#0b0d16] backdrop-blur-2xl shadow-[0_24px_70px_rgba(0,0,0,0.92),0_0_30px_rgba(99,102,241,0.16)] overflow-hidden"
         >
           {/* Search Input */}
           <div className="p-3 border-b border-white/[0.06] bg-white/[0.015]">

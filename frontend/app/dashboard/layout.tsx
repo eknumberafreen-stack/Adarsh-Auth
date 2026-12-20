@@ -398,21 +398,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </aside>
 
-        <div className="flex min-h-screen flex-1 flex-col lg:pl-[290px]">
+        <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:pl-[290px]">
           <header className="sticky top-0 z-20 border-b border-white/10 bg-slate-950/60 backdrop-blur-xl">
             <div className="flex flex-wrap items-center gap-3 sm:gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
               <button className="rounded-2xl border border-white/10 p-2 text-slate-300 lg:hidden" onClick={() => setMobileOpen(true)}>
                 <Bars3Icon className="h-5 w-5" />
               </button>
 
-              <div className="min-w-0">
-                <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-500">Adarsh Auth Dashboard</p>
-                <h1 className="truncate text-lg font-bold text-white">{activePage}</h1>
+              <div className="min-w-0 flex-1 sm:flex-initial">
+                <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] sm:tracking-[0.24em] text-slate-500 truncate">Adarsh Auth Dashboard</p>
+                <h1 className="truncate text-base sm:text-lg font-bold text-white">{activePage}</h1>
               </div>
 
               {/* Global Searchable App Selector (shows ALL apps) */}
               {applications.length > 0 && (pathname.includes('/users') || pathname.includes('/licenses') || pathname.includes('/sessions') || pathname.includes('/settings') || pathname.includes('/team') || pathname.includes('/offsets')) && (
-                <div className="sm:ml-4 lg:ml-6">
+                <div className="order-last w-full sm:order-none sm:w-auto sm:ml-4 lg:ml-6">
                   <AppSelector />
                 </div>
               )}
