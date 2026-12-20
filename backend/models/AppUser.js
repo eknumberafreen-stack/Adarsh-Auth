@@ -13,11 +13,16 @@ const appUserSchema = new mongoose.Schema({
     index: true
   },
 
-  // HWID — store multiple for device tracking
+  // HWID — legacy software/app lock compatibility
   hwid: { type: String, default: null },
   hwidHistory: [{ hwid: String, seenAt: Date }],
   hwidAffected: { type: Boolean, default: true },
   hwidResetCount: { type: Number, default: 0 },
+
+  // Permanent physical device fingerprint (survives Windows reset / OS reinstall / VPN)
+  deviceId: { type: String, default: null, index: true },
+  deviceSignals: { type: [String], default: [] },
+  deviceHistory: [{ deviceId: String, seenAt: Date }],
 
   lastLogin: { type: Date, default: null },
   lastIp: { type: String, default: null },
@@ -49,6 +54,7 @@ const appUserSchema = new mongoose.Schema({
 
 appUserSchema.index({ username: 1, applicationId: 1 }, { unique: true });
 appUserSchema.index({ hwid: 1, applicationId: 1 });
+appUserSchema.index({ deviceId: 1, applicationId: 1 });
 appUserSchema.index({ applicationId: 1, banned: 1 });
 appUserSchema.index({ applicationId: 1, createdAt: -1 });
 appUserSchema.index({ applicationId: 1, paused: 1, banned: 1, expiryDate: 1 });
@@ -87,6 +93,23 @@ appUserSchema.methods.trackHwid = function(hwid) {
     if (this.hwidHistory.length > 10) {
       this.hwidHistory = this.hwidHistory.slice(-10);
     }
+  }
+};
+
+// Track permanent physical device fingerprint & hardware anchor signals
+appUserSchema.methods.trackDevice = function(deviceId, signals = []) {
+  if (deviceId) {
+    if (this.deviceId !== deviceId) {
+      this.deviceHistory.push({ deviceId, seenAt: new Date() });
+      if (this.deviceHistory.length > 10) {
+        this.deviceHistory = this.deviceHistory.slice(-10);
+      }
+    }
+    this.deviceId = deviceId;
+  }
+  if (Array.isArray(signals) && signals.length > 0) {
+    const merged = new Set([...(this.deviceSignals || []), ...signals]);
+    this.deviceSignals = Array.from(merged).slice(-12);
   }
 };
 

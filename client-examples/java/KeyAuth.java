@@ -150,6 +150,9 @@ public class KeyAuth {
         payload.put("timestamp", timestamp);
         payload.put("nonce", nonce);
         payload.put("version", version);
+        if (!payload.has("device_id")) {
+            payload.put("device_id", getHWID(context));
+        }
 
         // Build sorted map for HMAC signature calculation
         Map<String, Object> sortedMap = new TreeMap<>();

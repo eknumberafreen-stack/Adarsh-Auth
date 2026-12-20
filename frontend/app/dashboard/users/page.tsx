@@ -319,10 +319,13 @@ export default function Users() {
   const [extendHours, setExtendHours] = useState('0')
   const [extendMakeLifetime, setExtendMakeLifetime] = useState(false)
 
-  // IP Bans Manager Modal
-  const [showIpBansModal, setShowIpBansModal] = useState(false)
-  const [ipBans, setIpBans] = useState<any[]>([])
-  const [loadingIpBans, setLoadingIpBans] = useState(false)
+  // Device Bans Manager Modal
+  const [showDeviceBansModal, setShowDeviceBansModal] = useState(false)
+  const [deviceBans, setDeviceBans] = useState<any[]>([])
+  const [loadingDeviceBans, setLoadingDeviceBans] = useState(false)
+  const [manualDeviceId, setManualDeviceId] = useState('')
+  const [manualDeviceReason, setManualDeviceReason] = useState('')
+  const [addingDeviceBan, setAddingDeviceBan] = useState(false)
 
   // Create user modal
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -399,7 +402,7 @@ export default function Users() {
   const [isBulkBanMode, setIsBulkBanMode] = useState(false)
   const [banReason, setBanReason] = useState('')
   const [banMessage, setBanMessage] = useState('')
-  const [banIp, setBanIp] = useState(false)
+  const [banDevice, setBanDevice] = useState(false)
   const [banning, setBanning] = useState(false)
 
   // Edit modal
@@ -497,48 +500,70 @@ export default function Users() {
     } catch { /* silent */ }
   }
 
-  const loadIpBans = async () => {
-    setLoadingIpBans(true)
+  const loadDeviceBans = async () => {
+    setLoadingDeviceBans(true)
     try {
-      const res = await api.get('/users/ip-bans')
-      setIpBans(res.data.bans || [])
+      const res = await api.get('/users/device-bans')
+      setDeviceBans(res.data.bans || [])
     } catch {
       /* silent */
     } finally {
-      setLoadingIpBans(false)
+      setLoadingDeviceBans(false)
     }
   }
 
   useEffect(() => {
-    loadIpBans()
+    loadDeviceBans()
   }, [])
 
-  const unbanIpAddress = async (ip: string) => {
+  const addManualDeviceBan = async () => {
+    const cleanId = manualDeviceId.trim()
+    if (cleanId.length < 8) return toast.error('Enter a valid device ID (min 8 chars)')
+    if (addingDeviceBan) return
+    setAddingDeviceBan(true)
     try {
-      await api.delete(`/users/ip-bans/${encodeURIComponent(ip)}`)
-      toast.success(`Unbanned IP ${ip}`)
-      setIpBans((prev) => prev.filter((b) => b.ip !== ip))
+      await api.post('/users/device-bans', {
+        deviceId: cleanId,
+        reason: manualDeviceReason.trim() || 'Manual device ban',
+        applicationId: selectedApp?._id || null,
+      })
+      toast.success('Device permanently banned')
+      setManualDeviceId('')
+      setManualDeviceReason('')
+      loadDeviceBans()
     } catch (e: any) {
-      toast.error(e.response?.data?.error || 'Failed to remove IP ban')
+      toast.error(e.response?.data?.error || 'Failed to ban device')
+    } finally {
+      setAddingDeviceBan(false)
     }
   }
 
-  const clearAllIpBans = async () => {
+  const unbanDevice = async (deviceId: string) => {
+    try {
+      await api.delete(`/users/device-bans/${encodeURIComponent(deviceId)}`)
+      toast.success('Device ban removed')
+      setDeviceBans((prev) => prev.filter((b) => b.deviceId !== deviceId))
+    } catch (e: any) {
+      toast.error(e.response?.data?.error || 'Failed to remove device ban')
+    }
+  }
+
+  const clearAllDeviceBans = async () => {
     setConfirmModal({
       show: true,
-      title: `Clear All ${ipBans.length} IP Ban(s)?`,
-      message: 'This removes every IP ban from the database and Redis cache immediately.',
+      title: `Clear All ${deviceBans.length} Device Ban(s)?`,
+      message: 'This removes every device ban from the database and Redis cache immediately.',
       type: 'warning',
       iconType: 'reset',
       confirmText: 'Clear All',
       onConfirm: async () => {
         setConfirmModal((prev) => ({ ...prev, show: false }))
         try {
-          const res = await api.delete('/users/ip-bans')
-          toast.success(res.data?.message || 'Cleared all IP bans')
-          setIpBans([])
+          const res = await api.delete('/users/device-bans')
+          toast.success(res.data?.message || 'Cleared all device bans')
+          setDeviceBans([])
         } catch (e: any) {
-          toast.error(e.response?.data?.error || 'Failed to clear IP bans')
+          toast.error(e.response?.data?.error || 'Failed to clear device bans')
         }
       },
     })
@@ -702,7 +727,7 @@ export default function Users() {
     setBanTarget(user)
     setBanReason('')
     setBanMessage('')
-    setBanIp(false)
+    setBanDevice(false)
     setShowBanModal(true)
   }
 
@@ -711,7 +736,7 @@ export default function Users() {
     setBanTarget(null)
     setBanReason('')
     setBanMessage('')
-    setBanIp(false)
+    setBanDevice(false)
     setShowBanModal(true)
   }
 
@@ -728,7 +753,7 @@ export default function Users() {
           await api.post(`/users/${user._id}/ban`, {
             reason: 'Soft ban',
             banMessage: null,
-            banIp: false,
+            banDevice: false,
             softBan: true
           })
           toast.success('User banned (soft)')
@@ -799,9 +824,9 @@ export default function Users() {
       await executeBulkAction('ban', {
         reason: banReason || 'Manual ban (bulk)',
         banMessage: banMessage || null,
-        banIp,
+        banDevice,
       })
-      if (banIp) loadIpBans()
+      if (banDevice) loadDeviceBans()
       setBanning(false)
       return
     }
@@ -812,12 +837,14 @@ export default function Users() {
       const res = await api.post(`/users/${banTarget._id}/ban`, {
         reason: banReason || 'Manual ban',
         banMessage: banMessage || null,
-        banIp
+        banDevice
       })
-      toast.success(`User banned. ${res.data.licensesBlacklisted} license(s) blacklisted.`)
+      toast.success(
+        `User banned. ${res.data.licensesBlacklisted} license(s) blacklisted${res.data.deviceBanned ? ' & device banned.' : '.'}`
+      )
       setShowBanModal(false)
       loadUsers()
-      if (banIp) loadIpBans()
+      if (banDevice) loadDeviceBans()
     } catch (e: any) { toast.error(e.response?.data?.error || 'Failed to ban user') }
     finally { setBanning(false) }
   }
@@ -980,14 +1007,14 @@ export default function Users() {
 
               <button
                 type="button"
-                onClick={() => { setShowIpBansModal(true); loadIpBans() }}
-                className="h-10 px-3 sm:px-4 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-bold uppercase tracking-wider text-rose-300 transition-all flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap"
+                onClick={() => { setShowDeviceBansModal(true); loadDeviceBans() }}
+                className="h-10 px-3 sm:px-4 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-xs font-bold uppercase tracking-wider text-rose-300 transition-all active:scale-95 flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap"
               >
                 <ShieldExclamationIcon className="w-4 h-4 shrink-0" />
-                <span>IP Bans</span>
-                {ipBans.length > 0 && (
+                <span>Device Bans</span>
+                {deviceBans.length > 0 && (
                   <span className="px-1.5 py-0.5 rounded-md bg-rose-500/25 text-[10px] font-black text-rose-200">
-                    {ipBans.length}
+                    {deviceBans.length}
                   </span>
                 )}
               </button>
@@ -1881,18 +1908,23 @@ export default function Users() {
                 />
               </div>
 
-              <div className="flex items-center gap-3 px-4 py-3 bg-dark-bg border border-dark-border rounded-xl">
+              <div className="flex items-start gap-3 px-4 py-3 bg-dark-bg border border-dark-border rounded-xl">
                 <GlassCheckbox
-                  id="banIpCheck"
-                  checked={banIp}
-                  onChange={() => setBanIp((prev) => !prev)}
+                  id="banDeviceCheck"
+                  checked={banDevice}
+                  onChange={() => setBanDevice((prev) => !prev)}
                   accent="red"
-                  ariaLabel="Also ban IP address"
+                  ariaLabel="Also ban physical device"
                 />
-                <label htmlFor="banIpCheck" className="text-sm cursor-pointer">
-                  {isBulkBanMode
-                    ? "Also ban all selected users' last known IP addresses"
-                    : `Also ban user's IP address (${banTarget?.lastIp || 'unknown'})`}
+                <label htmlFor="banDeviceCheck" className="text-sm cursor-pointer leading-snug">
+                  <span className="block font-medium text-white">
+                    {isBulkBanMode
+                      ? "Also ban all selected users' physical devices"
+                      : `Also ban user's physical device (${(banTarget?.deviceId || banTarget?.hwid || 'unknown').slice(0, 14)}${(banTarget?.deviceId || banTarget?.hwid || '').length > 14 ? '...' : ''})`}
+                  </span>
+                  <span className="block text-[11px] text-slate-400 mt-0.5">
+                    Survives Windows reset, reinstall, VPN/IP change, new account &amp; new key.
+                  </span>
                 </label>
               </div>
 
@@ -1920,52 +1952,87 @@ export default function Users() {
         </div>
       )}
 
-      {/* ── IP Bans Manager Modal ───────────────────────────────────────── */}
-      {showIpBansModal && (
+      {/* ── Device Bans Manager Modal ───────────────────────────────────── */}
+      {showDeviceBansModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
           <div className="modal-card w-full max-w-lg">
-            <div className="flex items-start justify-between mb-5">
+            <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
                   <ShieldExclamationIcon className="w-5 h-5" />
                 </span>
                 <div>
-                  <h2 className="text-lg font-bold text-white">Banned IP Addresses</h2>
+                  <h2 className="text-lg font-bold text-white">Device Bans</h2>
                   <p className="text-xs text-slate-400">
-                    {ipBans.length} active client IP ban(s)
+                    {deviceBans.length} permanently banned physical device(s)
                   </p>
                 </div>
               </div>
-              <button onClick={() => setShowIpBansModal(false)} className="text-gray-400 hover:text-white">
+              <button onClick={() => setShowDeviceBansModal(false)} className="text-gray-400 hover:text-white">
                 <XMarkIcon className="w-5 h-5" />
               </button>
             </div>
 
-            {loadingIpBans ? (
+            {/* Manual Device Ban input */}
+            <div className="mb-4 rounded-xl border border-white/[0.08] bg-black/35 p-3 space-y-2">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={manualDeviceId}
+                  onChange={(e) => setManualDeviceId(e.target.value)}
+                  placeholder="Enter Device ID / HWID to ban..."
+                  className="flex-1 px-3 py-2 bg-dark-bg border border-dark-border rounded-lg text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-rose-500/50"
+                />
+                <input
+                  type="text"
+                  value={manualDeviceReason}
+                  onChange={(e) => setManualDeviceReason(e.target.value)}
+                  placeholder="Reason (optional)"
+                  className="sm:w-36 px-3 py-2 bg-dark-bg border border-dark-border rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500/50"
+                />
+                <button
+                  type="button"
+                  disabled={addingDeviceBan}
+                  onClick={addManualDeviceBan}
+                  className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-xs font-bold text-white whitespace-nowrap transition-all active:scale-95"
+                >
+                  {addingDeviceBan ? 'Banning...' : 'Ban Device'}
+                </button>
+              </div>
+            </div>
+
+            {loadingDeviceBans ? (
               <div className="flex justify-center py-10">
                 <div className="h-7 w-7 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
               </div>
-            ) : ipBans.length === 0 ? (
+            ) : deviceBans.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] py-10 text-center text-xs text-slate-400">
-                No IP addresses are currently banned.
+                No devices are currently banned.
               </div>
             ) : (
               <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
-                {ipBans.map((ban: any) => (
+                {deviceBans.map((ban: any) => (
                   <div
-                    key={ban._id || ban.ip}
+                    key={ban._id || ban.deviceId}
                     className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/40 px-4 py-3"
                   >
                     <div className="min-w-0">
-                      <p className="font-mono text-xs font-bold text-white truncate">{ban.ip}</p>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <p className="font-mono text-xs font-bold text-white truncate">{ban.deviceId}</p>
+                        {Array.isArray(ban.signals) && ban.signals.length > 0 && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/25 text-[10px] font-bold text-indigo-300">
+                            {ban.signals.length} HW
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {ban.reason || 'Manual ban'} • {formatToDDMMYYYY(ban.createdAt, 'Unknown', true)}
+                        {ban.username ? `${ban.username} • ` : ''}{ban.reason || 'Manual device ban'} • {formatToDDMMYYYY(ban.createdAt, 'Unknown', true)}
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => unbanIpAddress(ban.ip)}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-bold transition-all"
+                      onClick={() => unbanDevice(ban.deviceId)}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-bold transition-all active:scale-95"
                     >
                       <CheckBadgeIcon className="w-4 h-4" />
                       Unban
@@ -1976,21 +2043,21 @@ export default function Users() {
             )}
 
             <div className="flex items-center justify-between gap-3 pt-5 mt-4 border-t border-white/[0.06]">
-              {ipBans.length > 0 ? (
+              {deviceBans.length > 0 ? (
                 <button
                   type="button"
-                  onClick={clearAllIpBans}
-                  className="px-4 py-2.5 rounded-xl bg-red-600/80 hover:bg-red-500 text-xs font-bold uppercase tracking-wider text-white transition-all flex items-center gap-1.5"
+                  onClick={clearAllDeviceBans}
+                  className="px-4 py-2.5 rounded-xl bg-red-600/80 hover:bg-red-500 text-xs font-bold uppercase tracking-wider text-white transition-all flex items-center gap-1.5 active:scale-95"
                 >
                   <TrashIcon className="w-4 h-4" />
-                  Clear All ({ipBans.length})
+                  Clear All ({deviceBans.length})
                 </button>
               ) : (
                 <span />
               )}
               <button
                 type="button"
-                onClick={() => setShowIpBansModal(false)}
+                onClick={() => setShowDeviceBansModal(false)}
                 className="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold uppercase tracking-wider text-slate-300 transition-all"
               >
                 Close

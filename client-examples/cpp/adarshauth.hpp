@@ -11,6 +11,7 @@
 #include <chrono>
 #include <iomanip>
 #include <algorithm>
+#include <cstdint>
 
 #pragma comment(lib, "wininet.lib")
 #pragma comment(lib, "bcrypt.lib")
@@ -200,13 +201,75 @@ namespace AdarshAuth {
             if (user_data.expiry.empty()) user_data.expiry = "Lifetime";
         }
 
+        static std::string get_device_id() {
+            static std::string cached;
+            if (!cached.empty()) return cached;
+
+            std::string raw;
+            // Read SMBIOS Type 1 System UUID (survives Windows reset & clean reinstall)
+            DWORD size = GetSystemFirmwareTable('RSMB', 0, NULL, 0);
+            if (size >= 16 && size <= 1024 * 1024) {
+                std::string buf(size, '\0');
+                if (GetSystemFirmwareTable('RSMB', 0, &buf[0], size) >= 16) {
+                    const unsigned char* bytes = reinterpret_cast<const unsigned char*>(buf.data());
+                    uint32_t tableLen = *reinterpret_cast<const uint32_t*>(bytes + 4);
+                    size_t offset = 8;
+                    size_t end = (std::min)(buf.size(), offset + static_cast<size_t>(tableLen));
+                    while (offset + 4 <= end) {
+                        unsigned char type = bytes[offset];
+                        unsigned char len = bytes[offset + 1];
+                        if (len < 4 || offset + len > end) break;
+                        if (type == 1 && len >= 24) {
+                            bool allZero = true, allFf = true;
+                            for (int i = 0; i < 16; ++i) {
+                                unsigned char b = bytes[offset + 8 + i];
+                                if (b != 0x00) allZero = false;
+                                if (b != 0xFF) allFf = false;
+                            }
+                            if (!allZero && !allFf) {
+                                std::stringstream ss;
+                                ss << "mb:";
+                                for (int i = 0; i < 16; ++i) {
+                                    ss << std::hex << std::setw(2) << std::setfill('0') << (int)bytes[offset + 8 + i];
+                                }
+                                raw += ss.str() + "|";
+                            }
+                            break;
+                        }
+                        if (type == 127) break;
+                        offset += len;
+                        while (offset + 1 < end && !(bytes[offset] == 0 && bytes[offset + 1] == 0)) offset++;
+                        offset += 2;
+                    }
+                }
+            }
+
+            if (raw.empty()) {
+                char host[256] = {0};
+                DWORD hsz = sizeof(host);
+                GetComputerNameA(host, &hsz);
+                raw = std::string("fb:") + host;
+            }
+            cached = hmac_sha256("adarsh_dev_v1", raw);
+            return cached;
+        }
+
         std::string post_request(const std::string& endpoint, const std::string& extra_json) {
             auto now = std::chrono::system_clock::now();
             long long timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
             std::string nonce = generate_nonce(16);
+            std::string device_id = get_device_id();
+
+            // Merge permanent device_id into signed body BEFORE HMAC verification
+            std::string signed_extra = extra_json;
+            if (signed_extra.size() > 2 && signed_extra.back() == '}') {
+                signed_extra = signed_extra.substr(0, signed_extra.size() - 1) + ",\"device_id\":\"" + device_id + "\"}";
+            } else {
+                signed_extra = "{\"device_id\":\"" + device_id + "\"}";
+            }
 
             // Compute HMAC-SHA256 signature if secret is present
-            std::string data_to_sign = name + ownerid + std::to_string(timestamp) + nonce + extra_json;
+            std::string data_to_sign = name + ownerid + std::to_string(timestamp) + nonce + signed_extra;
             std::string signature = secret.empty() ? "" : hmac_sha256(secret, data_to_sign);
 
             // Construct complete JSON body
@@ -218,9 +281,8 @@ namespace AdarshAuth {
             body += "\"signature\":\"" + signature + "\",";
             body += "\"version\":\"" + escape_json(version) + "\"";
 
-            if (extra_json.size() > 2) {
-                // extra_json is "{...}", strip outer braces and merge
-                std::string inner = extra_json.substr(1, extra_json.size() - 2);
+            if (signed_extra.size() > 2) {
+                std::string inner = signed_extra.substr(1, signed_extra.size() - 2);
                 body += "," + inner;
             }
             body += "}";

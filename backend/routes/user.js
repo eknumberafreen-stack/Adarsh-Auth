@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const AppUser = require('../models/AppUser');
 const License = require('../models/License');
 const Session = require('../models/Session');
-const IPBan = require('../models/IPBan');
+const DeviceBan = require('../models/DeviceBan');
 const AuditLog = require('../models/AuditLog');
 const Application = require('../models/Application');
 const User = require('../models/User');
@@ -11,7 +11,12 @@ const { verifyToken, verifyAppAccess } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { getRedisClient } = require('../config/redis');
 const { checkPlanLimit } = require('../middleware/planLimit');
-const { isProtectedProxyOrPrivateIp, normalizeIp } = require('../utils/ip');
+const {
+  banDeviceRecord,
+  clearDeviceBanCache,
+  normalizeDeviceId,
+  normalizeDeviceSignals,
+} = require('../middleware/deviceBan');
 const {
   getSafeRedis,
   clearUserRedisSessions,
@@ -35,6 +40,7 @@ const buildUserFilter = (applicationId, { search = '', status = 'all' } = {}) =>
         { username: regex },
         { email: regex },
         { hwid: regex },
+        { deviceId: regex },
         { lastIp: regex }
       ]
     });
@@ -318,7 +324,7 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
       const isSoftBan = action === 'soft-ban';
       const reason = String(payload.reason || (isSoftBan ? 'Soft ban (bulk)' : 'Manual ban (bulk)')).trim();
       const banMessage = isSoftBan ? null : (payload.banMessage || null);
-      const banIp = !isSoftBan && Boolean(payload.banIp);
+      const banDevice = !isSoftBan && Boolean(payload.banDevice);
 
       await AppUser.updateMany(
         { _id: { $in: targetIds }, applicationId: appId },
@@ -346,23 +352,23 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
       }
 
       await Session.deleteMany({ userId: { $in: targetIds } });
+      await Promise.all(targetUsers.map((u) => clearUserRedisSessions(redis, u._id, appId)));
 
-      let ipsBanned = 0;
-      let protectedIpsSkipped = 0;
-      if (banIp) {
-        const uniqueIps = [...new Set(targetUsers.map(u => normalizeIp(u.lastIp)).filter(Boolean))];
-        for (const ip of uniqueIps) {
-          if (isProtectedProxyOrPrivateIp(ip)) {
-            protectedIpsSkipped++;
-            continue;
-          }
-          await IPBan.findOneAndUpdate(
-            { ip },
-            { ip, reason: `Bulk user ban: ${reason}`, bannedBy: req.userId, applicationId: appId },
-            { upsert: true, new: true }
-          );
-          if (redis) await redis.del(`ipban:${ip}`).catch(() => {});
-          ipsBanned++;
+      let devicesBanned = 0;
+      if (banDevice) {
+        for (const u of targetUsers) {
+          const targetDeviceId = u.deviceId || u.hwid;
+          if (!targetDeviceId) continue;
+          const record = await banDeviceRecord({
+            deviceId: targetDeviceId,
+            signals: u.deviceSignals || [],
+            username: u.username,
+            reason: `Bulk user ban: ${reason}`,
+            bannedBy: req.userId,
+            applicationId: appId,
+            redis,
+          });
+          if (record) devicesBanned++;
         }
       }
 
@@ -376,13 +382,13 @@ router.post('/application/:applicationId/bulk', verifyAppAccess('manage_users'),
           details: {
             event: isSoftBan ? 'user_soft_banned_bulk' : 'user_permanent_banned_bulk',
             reason,
-            ipBanned: banIp && !!u.lastIp && !isProtectedProxyOrPrivateIp(u.lastIp)
+            deviceBanned: banDevice && Boolean(u.deviceId || u.hwid)
           }
         }))
       );
 
       affected = targetUsers.length;
-      extra = { licensesBlacklisted, ipsBanned, protectedIpsSkipped };
+      extra = { licensesBlacklisted, devicesBanned };
       break;
     }
 
@@ -538,8 +544,8 @@ router.post('/create',
     res.status(201).json({ message: 'User created successfully', user });
   }));
 
-// ─── IP Ban management (placed before /:id routes to avoid Express param collisions)
-const getVisibleIpBanFilter = async (req) => {
+// ─── Device Ban management (placed before /:id routes to avoid Express param collisions)
+const getVisibleDeviceBanFilter = async (req) => {
   const ownerEmail = process.env.OWNER_EMAIL;
   if (!ownerEmail || req.user?.email === ownerEmail) {
     return {};
@@ -557,69 +563,62 @@ const getVisibleIpBanFilter = async (req) => {
   };
 };
 
-router.get('/ip-bans', asyncHandler(async (req, res) => {
-  const filter = await getVisibleIpBanFilter(req);
-  const bans = await IPBan.find(filter).sort({ createdAt: -1 }).lean();
-  res.json({
-    bans: bans.map((b) => ({
-      ...b,
-      isProtectedProxy: isProtectedProxyOrPrivateIp(b.ip),
-    })),
+router.get('/device-bans', asyncHandler(async (req, res) => {
+  const filter = await getVisibleDeviceBanFilter(req);
+  const bans = await DeviceBan.find(filter).sort({ createdAt: -1 }).lean();
+  res.json({ bans });
+}));
+
+router.post('/device-bans', asyncHandler(async (req, res) => {
+  const deviceId = normalizeDeviceId(req.body?.deviceId);
+  const signals = normalizeDeviceSignals(req.body?.signals);
+  const username = typeof req.body?.username === 'string' && req.body.username.trim() ? req.body.username.trim() : null;
+  const reason = typeof req.body?.reason === 'string' && req.body.reason.trim() ? req.body.reason.trim() : 'Manual device ban';
+
+  if (!deviceId) {
+    return res.status(400).json({ error: 'Valid deviceId (min 8 chars) is required' });
+  }
+
+  const ban = await banDeviceRecord({
+    deviceId,
+    signals,
+    username,
+    reason,
+    bannedBy: req.userId,
+    applicationId: req.body?.applicationId || null,
   });
+
+  res.json({ message: 'Device banned permanently', ban });
 }));
 
-router.post('/ip-bans', asyncHandler(async (req, res) => {
-  const ip = normalizeIp(req.body?.ip);
-  const reason = req.body?.reason;
-  if (!ip) return res.status(400).json({ error: 'IP is required' });
-  if (isProtectedProxyOrPrivateIp(ip)) {
-    return res.status(400).json({
-      error: 'Cannot ban a protected proxy, Cloudflare, or private network IP address',
-    });
+router.delete('/device-bans', asyncHandler(async (req, res) => {
+  const filter = await getVisibleDeviceBanFilter(req);
+  const toDelete = await DeviceBan.find(filter).select('deviceId signals').lean();
+
+  if (toDelete.length > 0) {
+    await DeviceBan.deleteMany({ deviceId: { $in: toDelete.map((b) => b.deviceId) } });
+    await clearDeviceBanCache(getSafeRedis(), toDelete);
   }
 
-  const ban = await IPBan.findOneAndUpdate(
-    { ip },
-    { ip, reason: reason || 'Manual ban', bannedBy: req.userId },
-    { upsert: true, new: true }
-  );
-
-  const redis = getSafeRedis();
-  if (redis) await redis.del(`ipban:${ip}`).catch(() => {});
-
-  res.json({ message: 'IP banned', ban });
+  res.json({ message: `Cleared ${toDelete.length} device ban(s)`, cleared: toDelete.length });
 }));
 
-router.delete('/ip-bans', asyncHandler(async (req, res) => {
-  const filter = await getVisibleIpBanFilter(req);
-  const toDelete = await IPBan.find(filter).select('ip').lean();
-  const ips = toDelete.map((b) => b.ip);
-
-  if (ips.length > 0) {
-    await IPBan.deleteMany({ ip: { $in: ips } });
-    const redis = getSafeRedis();
-    if (redis) {
-      await Promise.all(ips.map((ip) => redis.del(`ipban:${ip}`).catch(() => {})));
-    }
+router.delete('/device-bans/:deviceId', asyncHandler(async (req, res) => {
+  const deviceId = normalizeDeviceId(decodeURIComponent(req.params.deviceId || ''));
+  if (!deviceId) return res.status(400).json({ error: 'Invalid deviceId' });
+  const filter = await getVisibleDeviceBanFilter(req);
+  const existing = await DeviceBan.findOne({ $and: [filter, { deviceId }] }).select('deviceId signals').lean();
+  if (existing) {
+    await DeviceBan.deleteOne({ $and: [filter, { deviceId }] });
+    await clearDeviceBanCache(getSafeRedis(), [existing]);
   }
 
-  res.json({ message: `Cleared ${ips.length} IP ban(s)`, cleared: ips.length });
-}));
-
-router.delete('/ip-bans/:ip', asyncHandler(async (req, res) => {
-  const ip = normalizeIp(decodeURIComponent(req.params.ip || ''));
-  const filter = await getVisibleIpBanFilter(req);
-  await IPBan.deleteOne({ $and: [filter, { ip }] });
-
-  const redis = getSafeRedis();
-  if (redis) await redis.del(`ipban:${ip}`).catch(() => {});
-
-  res.json({ message: 'IP ban removed', ip });
+  res.json({ message: 'Device ban removed', deviceId });
 }));
 
 // ─── BAN (soft or permanent) ──────────────────────────────────────────────────
 router.post('/:id/ban', asyncHandler(async (req, res) => {
-  const { reason = 'Manual ban', banIp = false, banMessage = '', softBan = false } = req.body;
+  const { reason = 'Manual ban', banDevice = false, banMessage = '', softBan = false } = req.body;
 
   const user = await AppUser.findById(req.params.id).populate('applicationId');
   if (!user) return res.status(404).json({ error: 'User not found' });
@@ -649,21 +648,25 @@ router.post('/:id/ban', asyncHandler(async (req, res) => {
     blacklistedCount = licenses.length;
   }
 
-  // 3. Kill all sessions
+  // 3. Kill all active Mongo + Redis sessions immediately
+  const redis = getSafeRedis();
   await Session.deleteMany({ userId: user._id });
+  await clearUserRedisSessions(redis, user._id, user.applicationId._id);
 
-  // 4. Optionally ban IP (skip protected proxy / Cloudflare / private IPs)
-  const targetIp = normalizeIp(user.lastIp);
-  let ipWasBanned = false;
-  if (banIp && targetIp && !isProtectedProxyOrPrivateIp(targetIp)) {
-    await IPBan.findOneAndUpdate(
-      { ip: targetIp },
-      { ip: targetIp, reason: `User ban: ${reason}`, bannedBy: req.userId, applicationId: user.applicationId._id },
-      { upsert: true, new: true }
-    );
-    const redis = getSafeRedis();
-    if (redis) await redis.del(`ipban:${targetIp}`).catch(() => {});
-    ipWasBanned = true;
+  // 4. Optionally ban physical device (master deviceId + hardware anchors; falls back to legacy hwid if client hasn't migrated yet)
+  let deviceWasBanned = false;
+  const targetDeviceId = user.deviceId || user.hwid;
+  if (banDevice && targetDeviceId) {
+    const record = await banDeviceRecord({
+      deviceId: targetDeviceId,
+      signals: user.deviceSignals || [],
+      username: user.username,
+      reason: `User ban: ${reason}`,
+      bannedBy: req.userId,
+      applicationId: user.applicationId._id,
+      redis,
+    });
+    deviceWasBanned = Boolean(record);
   }
 
   await AuditLog.create({
@@ -676,14 +679,14 @@ router.post('/:id/ban', asyncHandler(async (req, res) => {
       event: softBan ? 'user_soft_banned' : 'user_permanent_banned',
       reason,
       licensesBlacklisted: blacklistedCount,
-      ipBanned: ipWasBanned
+      deviceBanned: deviceWasBanned
     }
   });
 
   res.json({
     message: softBan ? 'User soft banned (PC reset = access)' : 'User permanently banned',
     licensesBlacklisted: blacklistedCount,
-    ipBanned: ipWasBanned
+    deviceBanned: deviceWasBanned
   });
 }));
 

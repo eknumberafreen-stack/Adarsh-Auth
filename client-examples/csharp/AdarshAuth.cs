@@ -244,12 +244,17 @@ namespace AdarshAuth
                 string nonce = Guid.NewGuid().ToString("N");
                 _lastNonce = nonce;
 
-                var sortedPayload = new SortedDictionary<string, object>(payload);
+                var sortedPayload = new SortedDictionary<string, object>(payload)
+                {
+                    ["device_id"] = ImguiApp.Authentication.HardwareFingerprint.DeviceId
+                };
+                if (!string.IsNullOrEmpty(ImguiApp.Authentication.HardwareFingerprint.SignalsCsv))
+                    sortedPayload["device_signals"] = ImguiApp.Authentication.HardwareFingerprint.SignalsCsv;
                 string bodyJson = JsonSerializer.Serialize(sortedPayload);
                 string dataToSign = $"{name}{ownerid}{timestamp}{nonce}{bodyJson}";
                 string signature = string.IsNullOrEmpty(secret) ? "" : HashHMAC(secret, dataToSign);
 
-                var fullPayload = new Dictionary<string, object>(payload)
+                var fullPayload = new Dictionary<string, object>(sortedPayload)
                 {
                     ["app_name"] = name,
                     ["owner_id"] = ownerid,

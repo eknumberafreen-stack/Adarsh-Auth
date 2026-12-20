@@ -12,7 +12,7 @@ const RuntimeValues = require('../models/RuntimeValues');
 const { getRedisClient } = require('../config/redis');
 const { verifyClientRequest } = require('../middleware/clientAuth');
 const { requireSession } = require('../middleware/sessionValidator');
-const { checkIPBan } = require('../middleware/ipBan');
+const { checkDeviceBan } = require('../middleware/deviceBan');
 const { checkMaintenance } = require('../middleware/maintenanceMode');
 const { clientApiRateLimiter, endpointLimiter } = require('../middleware/rateLimiter');
 const { asyncHandler } = require('../middleware/errorHandler');
@@ -29,8 +29,7 @@ const { getUserPlanWithUsage } = require('../services/planService');
 const router = express.Router();
 
 
-// Global middleware for all client routes
-router.use(checkIPBan);
+// Global middleware for all client routes (checkDeviceBan runs after verifyClientRequest once payload is decrypted)
 router.use(checkMaintenance);
 router.use(clientApiRateLimiter);
 
@@ -140,6 +139,7 @@ const checkAnomaly = async (user, appId, ip) => {
 router.post('/init',
   endpointLimiter('init', 100, 60_000),
   verifyClientRequest,
+  checkDeviceBan,
   asyncHandler(async (req, res) => {
     res.sendSigned({
       success: true,
@@ -153,6 +153,7 @@ router.post('/init',
 router.post('/register',
   endpointLimiter('register', 15, 60_000),
   verifyClientRequest,
+  checkDeviceBan,
   asyncHandler(async (req, res) => {
     const { username, password, license_key, hwid } = req.clientBody;
     const ip = req.clientIp;
@@ -213,6 +214,9 @@ router.post('/register',
         password,
         applicationId: req.application._id,
         hwid,
+        deviceId: req.deviceId || null,
+        deviceSignals: req.deviceSignals || [],
+        deviceHistory: req.deviceId ? [{ deviceId: req.deviceId, seenAt: new Date() }] : [],
         expiryDate,
         lastLogin: new Date(),
         lastIp: ip,
@@ -388,6 +392,9 @@ router.post('/login',
 
     // Track device + IP history
     user.trackHwid(hwid);
+    if (typeof user.trackDevice === 'function') {
+      user.trackDevice(req.deviceId, req.deviceSignals);
+    }
     user.trackIp(ip);
     user.lastLogin = new Date();
     user.lastIp = ip;
@@ -440,6 +447,7 @@ router.post('/login',
 router.post('/license',
   endpointLimiter('license', 60, 60_000),
   verifyClientRequest,
+  checkDeviceBan,
   asyncHandler(async (req, res) => {
     const { key, hwid } = req.clientBody;
     const ip = req.clientIp;
@@ -497,6 +505,9 @@ router.post('/license',
 
       if (!user.hwid) user.hwid = hwid;
       user.trackHwid(hwid);
+      if (typeof user.trackDevice === 'function') {
+        user.trackDevice(req.deviceId, req.deviceSignals);
+      }
       user.trackIp(ip);
       user.lastLogin = new Date();
       user.lastIp = ip;
@@ -558,6 +569,9 @@ router.post('/license',
       password: crypto.randomBytes(32).toString('hex'), // random — key-only auth
       applicationId: req.application._id,
       hwid,
+      deviceId: req.deviceId || null,
+      deviceSignals: req.deviceSignals || [],
+      deviceHistory: req.deviceId ? [{ deviceId: req.deviceId, seenAt: new Date() }] : [],
       expiryDate,
       lastLogin: new Date(),
       lastIp: ip,
@@ -601,6 +615,7 @@ router.post('/license',
 router.post('/validate',
   endpointLimiter('validate', 200, 60_000),
   verifyClientRequest,
+  checkDeviceBan,
   requireSession,
   asyncHandler(async (req, res) => {
     // Re-check license blacklist on every validate
@@ -639,6 +654,7 @@ router.post('/validate',
 router.post('/heartbeat',
   endpointLimiter('heartbeat', 500, 60_000),
   verifyClientRequest,
+  checkDeviceBan,
   requireSession,
   asyncHandler(async (req, res) => {
     const redis = getRedisClient();
@@ -727,6 +743,7 @@ router.post('/heartbeat',
 router.post('/values',
   endpointLimiter('values', 200, 60_000),
   verifyClientRequest,
+  checkDeviceBan,
   requireSession,
   asyncHandler(async (req, res) => {
     // Check if the application owner is on a paid plan

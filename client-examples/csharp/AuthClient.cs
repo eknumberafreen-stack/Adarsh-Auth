@@ -98,11 +98,17 @@ namespace AdarshAuth
         {
             long   timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             string nonce     = GenerateNonce();
-            string bodyJson  = JsonSerializer.Serialize(payload);
+            var sorted = new SortedDictionary<string, object>(payload)
+            {
+                ["device_id"] = ImguiApp.Authentication.HardwareFingerprint.DeviceId
+            };
+            if (!string.IsNullOrEmpty(ImguiApp.Authentication.HardwareFingerprint.SignalsCsv))
+                sorted["device_signals"] = ImguiApp.Authentication.HardwareFingerprint.SignalsCsv;
+            string bodyJson  = JsonSerializer.Serialize(sorted);
             string signature = Sign(timestamp, nonce, bodyJson);
 
             // Merge security fields into payload
-            var full = new Dictionary<string, object>(payload)
+            var full = new Dictionary<string, object>(sorted)
             {
                 ["app_name"]  = _appName,
                 ["owner_id"]  = _ownerId,

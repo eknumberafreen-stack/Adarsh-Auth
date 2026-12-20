@@ -11,7 +11,6 @@ const { seedPlans } = require('./utils/seedPlans');
 const { globalRateLimiter } = require('./middleware/rateLimiter');
 const { errorHandler } = require('./middleware/errorHandler');
 const { sanitizeMiddleware } = require('./utils/sanitize');
-const { purgeProtectedProxyIPBans } = require('./middleware/ipBan');
 
 // Import routes
 const authRoutes = require('./routes/auth');
@@ -81,7 +80,6 @@ const startServer = async () => {
   try {
     await connectDB();
     await connectRedis();
-    await purgeProtectedProxyIPBans();
     await seedPlans();
     app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);

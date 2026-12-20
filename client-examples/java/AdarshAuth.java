@@ -292,8 +292,9 @@ public class AdarshAuth {
         long timestamp = System.currentTimeMillis();
         String nonce = UUID.randomUUID().toString().replace("-", "");
 
-        // Build sorted JSON string for HMAC signature
+        // Build sorted JSON string for HMAC signature (include persistent device_id before signing)
         Map<String, Object> sortedMap = new TreeMap<>(extraPayload);
+        sortedMap.putIfAbsent("device_id", getHWID());
         StringBuilder sortedJsonSb = new StringBuilder("{");
         boolean first = true;
         for (Map.Entry<String, Object> entry : sortedMap.entrySet()) {
@@ -312,7 +313,7 @@ public class AdarshAuth {
         String signature = (appSecret != null && !appSecret.isEmpty()) ? calculateHMAC(dataToSign, appSecret) : "";
 
         // Build full request body
-        Map<String, Object> fullPayload = new LinkedHashMap<>(extraPayload);
+        Map<String, Object> fullPayload = new LinkedHashMap<>(sortedMap);
         fullPayload.put("app_name", appName);
         fullPayload.put("owner_id", ownerId);
         fullPayload.put("timestamp", timestamp);
