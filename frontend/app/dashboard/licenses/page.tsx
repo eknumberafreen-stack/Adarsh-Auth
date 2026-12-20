@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import api from '@/lib/api'
 import { useAppStore } from '@/lib/store'
 import toast from 'react-hot-toast'
@@ -14,42 +15,65 @@ import {
   ClockIcon,
 } from '@heroicons/react/24/outline'
 
-// ── 3-dot dropdown per license row ───────────────────────────────────────────
+// ── 3-dot dropdown per license row (portaled to body so overflow/blur never clips it) ─
 function LicenseMenu({ license, onEdit, onPause, onResetHwid, onForceClose, onRevoke, onBlacklist, onDelete, onCopy }: any) {
   const [open, setOpen] = useState(false)
-  const [menuPos, setMenuPos] = useState<{ top: number; right: number; openUp: boolean }>({
+  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; right: number; maxHeight: number }>({
     top: 0,
-    right: 0,
-    openUp: false,
+    right: 12,
+    maxHeight: 360,
   })
   const ref = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
+    if (!open) return
+    const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as Node
       if (ref.current?.contains(target) || menuRef.current?.contains(target)) return
       setOpen(false)
     }
-    const scrollHandler = () => setOpen(false)
-    document.addEventListener('mousedown', handler)
-    window.addEventListener('scroll', scrollHandler, true)
-    return () => {
-      document.removeEventListener('mousedown', handler)
-      window.removeEventListener('scroll', scrollHandler, true)
+    const handleScroll = (e: Event) => {
+      if (menuRef.current && menuRef.current.contains(e.target as Node)) return
+      setOpen(false)
     }
-  }, [])
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    const handleResize = () => setOpen(false)
+    document.addEventListener('mousedown', handlePointerDown)
+    window.addEventListener('scroll', handleScroll, true)
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('resize', handleResize)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      window.removeEventListener('scroll', handleScroll, true)
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('resize', handleResize)
+    }
+  }, [open])
 
   const toggleMenu = () => {
     if (!open && ref.current) {
       const rect = ref.current.getBoundingClientRect()
-      const menuHeight = 340
-      const openUp = rect.bottom + menuHeight > window.innerHeight && rect.top > menuHeight
-      setMenuPos({
-        top: openUp ? rect.top - 4 : rect.bottom + 4,
-        right: Math.max(window.innerWidth - rect.right, 12),
-        openUp,
-      })
+      const padding = 12
+      const spaceBelow = Math.max(window.innerHeight - rect.bottom - padding, 0)
+      const spaceAbove = Math.max(rect.top - padding, 0)
+      const estimatedHeight = license.usedBy ? 340 : 260
+      const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow
+      if (openUp) {
+        setMenuPos({
+          bottom: Math.max(window.innerHeight - rect.top + 4, padding),
+          right: Math.max(window.innerWidth - rect.right, padding),
+          maxHeight: Math.max(spaceAbove - 4, 140),
+        })
+      } else {
+        setMenuPos({
+          top: Math.max(rect.bottom + 4, padding),
+          right: Math.max(window.innerWidth - rect.right, padding),
+          maxHeight: Math.max(spaceBelow - 4, 140),
+        })
+      }
     }
     setOpen((prev) => !prev)
   }
@@ -60,56 +84,61 @@ function LicenseMenu({ license, onEdit, onPause, onResetHwid, onForceClose, onRe
         type="button"
         onClick={toggleMenu}
         aria-label={`Actions for license ${license.key}`}
+        aria-expanded={open}
+        aria-haspopup="menu"
         className="p-2 rounded-lg hover:bg-dark-hover text-gray-400 hover:text-white transition-colors"
       >
         <EllipsisVerticalIcon className="w-5 h-5" />
       </button>
 
-      {open && (
+      {open && typeof document !== 'undefined' && createPortal(
         <div
           ref={menuRef}
-          className="fixed w-48 max-h-[calc(100vh-24px)] overflow-y-auto bg-[#1a1a24] border border-dark-border rounded-xl shadow-2xl z-[9999] py-1"
+          role="menu"
+          className="fixed w-48 overflow-y-auto bg-[#1a1a24] border border-white/15 rounded-xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] py-1"
           style={{
-            top: menuPos.openUp ? undefined : menuPos.top,
-            bottom: menuPos.openUp ? window.innerHeight - menuPos.top : undefined,
+            top: menuPos.top,
+            bottom: menuPos.bottom,
             right: menuPos.right,
+            maxHeight: menuPos.maxHeight,
           }}
         >
-          <button onClick={() => { setOpen(false); onCopy(license.key) }} className="w-full text-left px-4 py-2.5 text-sm text-gray-200 hover:bg-dark-hover transition-colors flex items-center gap-2">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onCopy(license.key) }} className="w-full text-left px-4 py-2.5 text-sm text-gray-200 hover:bg-dark-hover transition-colors flex items-center gap-2">
             <span>📋</span> Copy Key
           </button>
-          <button onClick={() => { setOpen(false); onEdit(license) }} className="w-full text-left px-4 py-2.5 text-sm text-gray-200 hover:bg-dark-hover transition-colors flex items-center gap-2">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onEdit(license) }} className="w-full text-left px-4 py-2.5 text-sm text-gray-200 hover:bg-dark-hover transition-colors flex items-center gap-2">
             <span>✏️</span> Edit
           </button>
-          <button onClick={() => { setOpen(false); onPause(license) }} className="w-full text-left px-4 py-2.5 text-sm text-yellow-400 hover:bg-yellow-500/10 transition-colors flex items-center gap-2">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onPause(license) }} className="w-full text-left px-4 py-2.5 text-sm text-yellow-400 hover:bg-yellow-500/10 transition-colors flex items-center gap-2">
             <span>{license.paused ? '▶️' : '⏸️'}</span> {license.paused ? 'Unpause' : 'Pause'}
           </button>
           {license.usedBy && (
             <>
-              <button onClick={() => { setOpen(false); onResetHwid(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-sky-400 hover:bg-sky-500/10 transition-colors flex items-center gap-2">
+              <button type="button" role="menuitem" onClick={() => { setOpen(false); onResetHwid(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-sky-400 hover:bg-sky-500/10 transition-colors flex items-center gap-2">
                 <span>🔄</span> Reset HWID
               </button>
-              <button onClick={() => { setOpen(false); onForceClose(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-rose-400 hover:bg-rose-500/10 transition-colors flex items-center gap-2">
+              <button type="button" role="menuitem" onClick={() => { setOpen(false); onForceClose(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-rose-400 hover:bg-rose-500/10 transition-colors flex items-center gap-2">
                 <span>💥</span> Crash it
               </button>
             </>
           )}
           {!license.revoked ? (
-            <button onClick={() => { setOpen(false); onRevoke(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-orange-400 hover:bg-orange-500/10 transition-colors flex items-center gap-2">
+            <button type="button" role="menuitem" onClick={() => { setOpen(false); onRevoke(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-orange-400 hover:bg-orange-500/10 transition-colors flex items-center gap-2">
               <span>🚫</span> Ban
             </button>
           ) : (
-            <button onClick={() => { setOpen(false); onRevoke(license._id, true) }} className="w-full text-left px-4 py-2.5 text-sm text-green-400 hover:bg-green-500/10 transition-colors flex items-center gap-2">
+            <button type="button" role="menuitem" onClick={() => { setOpen(false); onRevoke(license._id, true) }} className="w-full text-left px-4 py-2.5 text-sm text-green-400 hover:bg-green-500/10 transition-colors flex items-center gap-2">
               <span>✅</span> Unban
             </button>
           )}
-          <button onClick={() => { setOpen(false); onBlacklist(license) }} className="w-full text-left px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 transition-colors flex items-center gap-2">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onBlacklist(license) }} className="w-full text-left px-4 py-2.5 text-sm text-red-400 hover:bg-red-500/10 transition-colors flex items-center gap-2">
             <span>⛔</span> Full Ban
           </button>
-          <button onClick={() => { setOpen(false); onDelete(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-red-500 hover:bg-red-500/10 transition-colors flex items-center gap-2">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onDelete(license._id) }} className="w-full text-left px-4 py-2.5 text-sm text-red-500 hover:bg-red-500/10 transition-colors flex items-center gap-2">
             <span>🗑️</span> Delete
           </button>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   )
@@ -174,20 +203,23 @@ export default function Licenses() {
 
   // Edit modal
   const [showEditModal, setShowEditModal] = useState(false)
+  const [savingEdit, setSavingEdit] = useState(false)
   const [editTarget, setEditTarget] = useState<any>(null)
   const [editData, setEditData] = useState({ note: '', discord: '', subscriptionLevel: 1, expiryUnit: 'days', expiryDuration: '30' })
 
   // Blacklist modal
   const [showBlacklistModal, setShowBlacklistModal] = useState(false)
+  const [blacklisting, setBlacklisting] = useState(false)
   const [blacklistTarget, setBlacklistTarget] = useState<any>(null)
   const [blacklistReason, setBlacklistReason] = useState('')
 
   // Custom Confirm Modal
+  const [confirming, setConfirming] = useState(false)
   const [confirmModal, setConfirmModal] = useState({
     show: false,
     title: '',
     message: '',
-    onConfirm: () => {},
+    onConfirm: async () => {},
     type: 'danger' as 'danger' | 'warning' | 'info',
     confirmText: 'Confirm'
   })
@@ -195,6 +227,7 @@ export default function Licenses() {
   const [selectedLicenseIds, setSelectedLicenseIds] = useState<string[]>([])
   const [selectAllMatching, setSelectAllMatching] = useState(false)
   const effectiveSelectedCount = selectAllMatching ? totalLicenses : selectedLicenseIds.length
+  const latestReqIdRef = useRef(0)
 
   useEffect(() => {
     setSelectedLicenseIds([])
@@ -202,12 +235,29 @@ export default function Licenses() {
   }, [selectedApp?._id])
 
   useEffect(() => {
-    if (selectedApp?._id) {
+    if (!selectedApp?._id) return
+    const delay = searchTerm.trim() ? 250 : 0
+    const timer = setTimeout(() => {
       setCurrentPage(1)
       setSelectAllMatching(false)
       loadLicenses(1, searchTerm, statusFilter, limit)
-    }
+    }, delay)
+    return () => clearTimeout(timer)
   }, [selectedApp?._id, searchTerm, statusFilter, limit])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (confirmModal.show && !confirming) setConfirmModal((p) => ({ ...p, show: false }))
+      else if (showBlacklistModal && !blacklisting) setShowBlacklistModal(false)
+      else if (showEditModal && !savingEdit) setShowEditModal(false)
+      else if (showGenerateModal && !generating) setShowGenerateModal(false)
+      else if (showExtendModal) setShowExtendModal(false)
+      else if (generatedKeysModal.length > 0) setGeneratedKeysModal([])
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [confirmModal.show, confirming, showBlacklistModal, blacklisting, showEditModal, savingEdit, showGenerateModal, generating, showExtendModal, generatedKeysModal.length])
 
   const loadLicenses = async (
     page = currentPage,
@@ -216,18 +266,34 @@ export default function Licenses() {
     pageLimit = limit
   ) => {
     if (!selectedApp?._id) return
+    const reqId = ++latestReqIdRef.current
     setLoading(true)
     try {
       const res = await api.get(
         `/licenses/application/${selectedApp._id}?page=${page}&limit=${pageLimit}&search=${encodeURIComponent(search)}&status=${status}`
       )
-      setLicenses(res.data.licenses || [])
-      setTotalPages(res.data.pagination?.pages || 1)
-      setTotalLicenses(res.data.pagination?.total || 0)
+      if (reqId !== latestReqIdRef.current) return
+      const rows = res.data.licenses || []
+      const pages = Math.max(res.data.pagination?.pages || 1, 1)
+      const total = res.data.pagination?.total || 0
+      if (rows.length === 0 && page > 1 && total > 0) {
+        const targetPage = Math.min(page - 1, pages)
+        setCurrentPage(targetPage)
+        loadLicenses(targetPage, search, status, pageLimit)
+        return
+      }
+      setLicenses(rows)
+      setTotalPages(pages)
+      setTotalLicenses(total)
       setSelectedLicenseIds([])
       setSelectAllMatching(false)
-    } catch { toast.error('Failed to load licenses') }
-    finally { setLoading(false) }
+    } catch (e: any) {
+      if (reqId === latestReqIdRef.current) {
+        toast.error(e.response?.data?.error || 'Failed to load licenses')
+      }
+    } finally {
+      if (reqId === latestReqIdRef.current) setLoading(false)
+    }
   }
 
   const handlePageChange = (newPage: number) => {
@@ -304,15 +370,34 @@ export default function Licenses() {
     }
   }
 
-  const handleBulkCopyKeys = () => {
-    if (selectedLicenseIds.length === 0) return toast.error('No licenses selected')
-    const selectedKeys = licenses
-      .filter(l => selectedLicenseIds.includes(l._id))
-      .map(l => l.key)
-      .join('\n')
-
-    navigator.clipboard.writeText(selectedKeys)
-    toast.success(`Copied ${selectedLicenseIds.length} key(s) to clipboard!`)
+  const handleBulkCopyKeys = async () => {
+    if (effectiveSelectedCount === 0) return toast.error('No licenses selected')
+    try {
+      let keysToCopy: string[] = []
+      if (selectAllMatching && selectedApp?._id) {
+        let page = 1
+        let pages = 1
+        while (page <= pages && page <= 10) {
+          const res = await api.get(
+            `/licenses/application/${selectedApp._id}?page=${page}&limit=100&search=${encodeURIComponent(searchTerm)}&status=${statusFilter}`
+          )
+          const rows = res.data?.licenses || []
+          keysToCopy.push(...rows.map((l: any) => l.key).filter(Boolean))
+          pages = res.data?.pagination?.pages || 1
+          page++
+        }
+      } else {
+        keysToCopy = licenses
+          .filter(l => selectedLicenseIds.includes(l._id))
+          .map(l => l.key)
+          .filter(Boolean)
+      }
+      if (keysToCopy.length === 0) return toast.error('No keys found to copy')
+      await navigator.clipboard.writeText(keysToCopy.join('\n'))
+      toast.success(`Copied ${keysToCopy.length} key(s) to clipboard!`)
+    } catch {
+      toast.error('Failed to copy keys')
+    }
   }
 
   const generateLicenses = async () => {
@@ -373,16 +458,27 @@ export default function Licenses() {
   }
 
   const saveEdit = async () => {
+    if (!editTarget || savingEdit) return
+    const parsedDur = parseInt(editData.expiryDuration, 10)
+    if (editData.expiryUnit !== 'lifetime' && (!Number.isFinite(parsedDur) || parsedDur < 1)) {
+      return toast.error('Enter a valid positive duration')
+    }
+    setSavingEdit(true)
     try {
-      const parsedDur = parseInt(editData.expiryDuration, 10)
       await api.patch(`/licenses/${editTarget._id}`, {
         ...editData,
-        expiryDuration: editData.expiryUnit !== 'lifetime' ? (Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : 30) : null
+        note: editData.note.trim(),
+        discord: editData.discord.trim(),
+        expiryDuration: editData.expiryUnit !== 'lifetime' ? parsedDur : null
       })
       toast.success('License updated!')
       setShowEditModal(false)
       loadLicenses(currentPage, searchTerm, statusFilter, limit)
-    } catch { toast.error('Failed to update') }
+    } catch (e: any) {
+      toast.error(e.response?.data?.error || 'Failed to update')
+    } finally {
+      setSavingEdit(false)
+    }
   }
 
   const resetLicenseHwid = async (id: string) => {
@@ -486,12 +582,18 @@ export default function Licenses() {
   }
 
   const executeBlacklist = async () => {
+    if (!blacklistTarget || blacklisting) return
+    setBlacklisting(true)
     try {
       await api.post(`/licenses/${blacklistTarget._id}/blacklist`, { reason: blacklistReason })
       toast.success('License blacklisted!')
       setShowBlacklistModal(false)
       loadLicenses()
-    } catch { toast.error('Failed to blacklist') }
+    } catch (e: any) {
+      toast.error(e.response?.data?.error || 'Failed to blacklist')
+    } finally {
+      setBlacklisting(false)
+    }
   }
 
   const deleteLicense = async (id: string) => {
@@ -561,7 +663,7 @@ export default function Licenses() {
         {selectedApp?._id && (
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto">
             {/* Search input */}
-            <div className="relative group w-full sm:w-64">
+            <div className="relative group w-full sm:w-72">
               <div className="absolute inset-y-0 left-3 flex items-center pointer-events-none text-gray-500 group-focus-within:text-indigo-400 transition-colors">
                 <MagnifyingGlassIcon className="w-4 h-4" />
               </div>
@@ -569,7 +671,7 @@ export default function Licenses() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search key, user, Discord, note..."
+                placeholder="Search key, user, Discord, note"
                 className="w-full pl-10 pr-8 py-2.5 bg-black/45 border border-white/10 rounded-xl text-sm focus:outline-none focus:border-indigo-500/50 transition-all placeholder-gray-500 text-white"
               />
               {searchTerm && (
@@ -1267,8 +1369,8 @@ export default function Licenses() {
                 )}
               </div>
               <div className="flex gap-2 pt-2">
-                <button onClick={() => setShowEditModal(false)} className="btn btn-secondary flex-1">Cancel</button>
-                <button onClick={saveEdit} className="btn btn-primary flex-1">Save</button>
+                <button onClick={() => setShowEditModal(false)} disabled={savingEdit} className="btn btn-secondary flex-1">Cancel</button>
+                <button onClick={saveEdit} disabled={savingEdit} className="btn btn-primary flex-1">{savingEdit ? 'Saving...' : 'Save'}</button>
               </div>
             </div>
           </div>
@@ -1313,14 +1415,14 @@ export default function Licenses() {
                 </p>
               </div>
               <div className="flex gap-3 pt-1">
-                <button onClick={() => setShowBlacklistModal(false)} className="flex-1 py-3 px-4 bg-dark-bg hover:bg-dark-hover border border-dark-border rounded-xl text-sm font-semibold text-gray-300 transition-all">
+                <button onClick={() => setShowBlacklistModal(false)} disabled={blacklisting} className="flex-1 py-3 px-4 bg-dark-bg hover:bg-dark-hover border border-dark-border rounded-xl text-sm font-semibold text-gray-300 transition-all disabled:opacity-50">
                   Cancel
                 </button>
-                <button onClick={executeBlacklist} className="flex-1 py-3 px-4 bg-red-600 hover:bg-red-500 rounded-xl text-sm font-semibold text-white transition-all flex items-center justify-center gap-2">
+                <button onClick={executeBlacklist} disabled={blacklisting} className="flex-1 py-3 px-4 bg-red-600 hover:bg-red-500 rounded-xl text-sm font-semibold text-white transition-all flex items-center justify-center gap-2 disabled:opacity-50">
                   <div className="w-4 h-4 rounded-full bg-white/20 flex items-center justify-center">
                     <span className="text-xs font-bold">—</span>
                   </div>
-                  Ban License
+                  {blacklisting ? 'Banning...' : 'Ban License'}
                 </button>
               </div>
             </div>
@@ -1348,19 +1450,29 @@ export default function Licenses() {
               <div className="flex gap-3 w-full">
                 <button
                   onClick={() => setConfirmModal(prev => ({ ...prev, show: false }))}
-                  className="flex-1 px-4 py-3 bg-white/5 hover:bg-white/10 text-gray-300 rounded-2xl text-sm font-bold transition-all"
+                  disabled={confirming}
+                  className="flex-1 px-4 py-3 bg-white/5 hover:bg-white/10 text-gray-300 rounded-2xl text-sm font-bold transition-all disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
-                  onClick={confirmModal.onConfirm}
-                  className={`flex-1 px-4 py-3 rounded-2xl text-sm font-bold text-white transition-all shadow-lg ${
+                  disabled={confirming}
+                  onClick={async () => {
+                    if (confirming) return
+                    setConfirming(true)
+                    try {
+                      await confirmModal.onConfirm()
+                    } finally {
+                      setConfirming(false)
+                    }
+                  }}
+                  className={`flex-1 px-4 py-3 rounded-2xl text-sm font-bold text-white transition-all shadow-lg disabled:opacity-50 ${
                     confirmModal.type === 'danger' ? 'bg-red-600 hover:bg-red-500 shadow-red-900/20' :
                     confirmModal.type === 'warning' ? 'bg-yellow-600 hover:bg-yellow-500 shadow-yellow-900/20' :
                     'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-900/20'
                   }`}
                 >
-                  {confirmModal.confirmText}
+                  {confirming ? 'Working...' : confirmModal.confirmText}
                 </button>
               </div>
             </div>

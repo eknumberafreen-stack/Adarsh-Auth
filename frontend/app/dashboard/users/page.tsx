@@ -35,39 +35,62 @@ type ConfirmIconType = 'delete' | 'ban' | 'reset' | 'crash' | 'warning' | 'info'
 // ── 3-dot dropdown per user row (with crisp vector icon badges) ────────────────
 function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onResetHwid, onDelete, onForceClose }: any) {
   const [open, setOpen] = useState(false)
-  const [menuPos, setMenuPos] = useState<{ top: number; right: number; openUp: boolean }>({
+  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; right: number; maxHeight: number }>({
     top: 0,
-    right: 0,
-    openUp: false,
+    right: 12,
+    maxHeight: 360,
   })
   const ref = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    if (!open) return
     const handler = (e: MouseEvent) => {
       const target = e.target as Node
       if (ref.current?.contains(target) || menuRef.current?.contains(target)) return
       setOpen(false)
     }
-    const scrollHandler = () => setOpen(false)
+    const scrollHandler = (e: Event) => {
+      if (menuRef.current && menuRef.current.contains(e.target as Node)) return
+      setOpen(false)
+    }
+    const keyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    const resizeHandler = () => setOpen(false)
     document.addEventListener('mousedown', handler)
     window.addEventListener('scroll', scrollHandler, true)
+    window.addEventListener('keydown', keyHandler)
+    window.addEventListener('resize', resizeHandler)
     return () => {
       document.removeEventListener('mousedown', handler)
       window.removeEventListener('scroll', scrollHandler, true)
+      window.removeEventListener('keydown', keyHandler)
+      window.removeEventListener('resize', resizeHandler)
     }
-  }, [])
+  }, [open])
 
   const toggleMenu = () => {
     if (!open && ref.current) {
       const rect = ref.current.getBoundingClientRect()
+      const padding = 12
+      const spaceBelow = Math.max(window.innerHeight - rect.bottom - padding, 0)
+      const spaceAbove = Math.max(rect.top - padding, 0)
       const menuHeight = 320
-      const openUp = rect.bottom + menuHeight > window.innerHeight && rect.top > menuHeight
-      setMenuPos({
-        top: openUp ? rect.top - 4 : rect.bottom + 4,
-        right: Math.max(window.innerWidth - rect.right, 12),
-        openUp,
-      })
+      const openUp = spaceBelow < menuHeight && spaceAbove > spaceBelow
+      if (openUp) {
+        setMenuPos({
+          bottom: Math.max(window.innerHeight - rect.top + 4, padding),
+          right: Math.max(window.innerWidth - rect.right, padding),
+          maxHeight: Math.max(spaceAbove - 4, 140),
+        })
+      } else {
+        setMenuPos({
+          top: Math.max(rect.bottom + 4, padding),
+          right: Math.max(window.innerWidth - rect.right, padding),
+          maxHeight: Math.max(spaceBelow - 4, 140),
+        })
+      }
     }
     setOpen((prev) => !prev)
   }
@@ -78,6 +101,8 @@ function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onRes
         type="button"
         onClick={toggleMenu}
         aria-label={`Actions for ${user.username}`}
+        aria-expanded={open}
+        aria-haspopup="menu"
         className="p-2 rounded-xl border border-transparent hover:border-white/10 hover:bg-white/[0.06] text-slate-400 hover:text-white transition-all"
       >
         <EllipsisVerticalIcon className="w-5 h-5" />
@@ -86,11 +111,13 @@ function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onRes
       {open && typeof document !== 'undefined' && createPortal(
         <div
           ref={menuRef}
-          className="fixed w-52 max-h-[calc(100vh-24px)] overflow-y-auto bg-[#11131d]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] p-1.5 space-y-0.5"
+          role="menu"
+          className="fixed w-52 overflow-y-auto bg-[#11131d]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] z-[9999] p-1.5 space-y-0.5"
           style={{
-            top: menuPos.openUp ? undefined : menuPos.top,
-            bottom: menuPos.openUp ? window.innerHeight - menuPos.top : undefined,
+            top: menuPos.top,
+            bottom: menuPos.bottom,
             right: menuPos.right,
+            maxHeight: menuPos.maxHeight,
           }}
         >
           <button
@@ -278,6 +305,7 @@ export default function Users() {
   const [limit, setLimit] = useState(10)
   const [onlineUsers, setOnlineUsers] = useState<Record<string, string | null>>({})
   const onlineIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  const latestReqIdRef = useRef(0)
 
   // Mass Selection State
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
@@ -396,15 +424,18 @@ export default function Users() {
   }, [selectedApp?._id])
 
   useEffect(() => {
-    if (selectedApp?._id) {
+    if (!selectedApp?._id) return
+    const delay = searchTerm.trim() ? 250 : 0
+    const timer = setTimeout(() => {
       setCurrentPage(1)
       setSelectAllMatching(false)
       loadUsers(1, searchTerm, statusFilter, limit)
-      pollOnlineStatus()
-      if (onlineIntervalRef.current) clearInterval(onlineIntervalRef.current)
-      onlineIntervalRef.current = setInterval(pollOnlineStatus, 5000)
-    }
+    }, delay)
+    pollOnlineStatus()
+    if (onlineIntervalRef.current) clearInterval(onlineIntervalRef.current)
+    onlineIntervalRef.current = setInterval(pollOnlineStatus, 5000)
     return () => {
+      clearTimeout(timer)
       if (onlineIntervalRef.current) clearInterval(onlineIntervalRef.current)
     }
   }, [selectedApp?._id, searchTerm, statusFilter, limit])
@@ -423,18 +454,29 @@ export default function Users() {
 
   const loadUsers = async (page = currentPage, search = searchTerm, status = statusFilter, pageLimit = limit) => {
     if (!selectedApp?._id) return
+    const reqId = ++latestReqIdRef.current
     setLoading(true)
     try {
       const res = await api.get(
         `/users/application/${selectedApp._id}?page=${page}&limit=${pageLimit}&search=${encodeURIComponent(search)}&status=${status}`
       )
-      setUsers(res.data.users)
-      setTotalPages(res.data.pagination.pages)
-      setTotalUsers(res.data.pagination.total)
+      if (reqId !== latestReqIdRef.current) return
+      const rows = res.data.users || []
+      const pages = Math.max(res.data.pagination?.pages || 1, 1)
+      const total = res.data.pagination?.total || 0
+      if (rows.length === 0 && page > 1 && total > 0) {
+        const targetPage = Math.min(page - 1, pages)
+        setCurrentPage(targetPage)
+        loadUsers(targetPage, search, status, pageLimit)
+        return
+      }
+      setUsers(rows)
+      setTotalPages(pages)
+      setTotalUsers(total)
     } catch {
-      toast.error('Failed to load users')
+      if (reqId === latestReqIdRef.current) toast.error('Failed to load users')
     } finally {
-      setLoading(false)
+      if (reqId === latestReqIdRef.current) setLoading(false)
     }
   }
 

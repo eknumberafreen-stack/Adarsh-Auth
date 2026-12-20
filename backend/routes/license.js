@@ -262,9 +262,27 @@ router.patch('/:id', asyncHandler(async (req, res) => {
   const { note, discord, subscriptionLevel, expiryUnit, expiryDuration } = req.body;
   if (note !== undefined) license.note = typeof note === 'string' && note.trim() ? note.trim() : null;
   if (discord !== undefined) license.discord = typeof discord === 'string' && discord.trim() ? discord.trim() : null;
-  if (subscriptionLevel) license.subscriptionLevel = subscriptionLevel;
-  if (expiryUnit) license.expiryUnit = expiryUnit;
-  if (expiryDuration) license.expiryDuration = expiryDuration;
+  if (subscriptionLevel !== undefined && subscriptionLevel !== null) {
+    license.subscriptionLevel = subscriptionLevel;
+  }
+  if (expiryUnit) {
+    license.expiryUnit = expiryUnit;
+  }
+  if (license.expiryUnit === 'lifetime') {
+    license.expiryDuration = null;
+    if (!license.used) license.expiryDate = null;
+  } else if (expiryDuration !== undefined && expiryDuration !== null) {
+    const parsedDuration = Number(expiryDuration);
+    if (!Number.isInteger(parsedDuration) || parsedDuration < 1) {
+      return res.status(400).json({ error: 'Duration must be a positive whole number' });
+    }
+    license.expiryDuration = parsedDuration;
+    if (!license.used) {
+      license.expiryDate = License.calcExpiry(license.expiryUnit, license.expiryDuration);
+    }
+  } else if (expiryUnit && !license.used && license.expiryDuration) {
+    license.expiryDate = License.calcExpiry(license.expiryUnit, license.expiryDuration);
+  }
   await license.save();
   res.json({ message: 'License updated', license });
 }));

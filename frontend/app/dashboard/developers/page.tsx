@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import api from '@/lib/api'
 import { filterDevelopers } from '@/lib/username'
 import toast from 'react-hot-toast'
@@ -74,6 +75,12 @@ export default function Developers() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [openDropdown, setOpenDropdown] = useState<string | null>(null)
+  const dropdownRef = useRef<HTMLDivElement>(null)
+  const [dropdownPos, setDropdownPos] = useState<{ top?: number; bottom?: number; right: number; maxHeight: number }>({
+    top: 0,
+    right: 12,
+    maxHeight: 260,
+  })
   const [assigning, setAssigning] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
@@ -82,9 +89,22 @@ export default function Developers() {
 
   useEffect(() => {
     if (!openDropdown) return
-    const handler = () => setOpenDropdown(null)
-    document.addEventListener('click', handler)
-    return () => document.removeEventListener('click', handler)
+    const close = () => setOpenDropdown(null)
+    const onScroll = (e: Event) => {
+      if (dropdownRef.current && dropdownRef.current.contains(e.target as Node)) return
+      close()
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    document.addEventListener('click', close)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', close)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [openDropdown])
 
   const loadData = async () => {
@@ -280,7 +300,24 @@ export default function Developers() {
                         <div className="relative" onClick={(e) => e.stopPropagation()}>
                           <button
                             disabled={isAssigning || plans.length === 0}
-                            onClick={() => setOpenDropdown(openDropdown === dev._id ? null : dev._id)}
+                            onClick={(e) => {
+                              if (openDropdown === dev._id) {
+                                setOpenDropdown(null)
+                                return
+                              }
+                              const rect = e.currentTarget.getBoundingClientRect()
+                              const padding = 12
+                              const spaceBelow = Math.max(window.innerHeight - rect.bottom - padding, 0)
+                              const spaceAbove = Math.max(rect.top - padding, 0)
+                              const estHeight = Math.min(plans.length * 40 + 12, 260)
+                              const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow
+                              setDropdownPos(
+                                openUp
+                                  ? { bottom: Math.max(window.innerHeight - rect.top + 4, padding), right: Math.max(window.innerWidth - rect.right, padding), maxHeight: Math.max(spaceAbove - 4, 140) }
+                                  : { top: Math.max(rect.bottom + 4, padding), right: Math.max(window.innerWidth - rect.right, padding), maxHeight: Math.max(spaceBelow - 4, 140) }
+                              )
+                              setOpenDropdown(dev._id)
+                            }}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-white/[0.12] hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             {isAssigning ? (
@@ -293,8 +330,13 @@ export default function Developers() {
                             )}
                           </button>
 
-                          {openDropdown === dev._id && plans.length > 0 && (
-                            <div className="absolute right-0 top-full z-20 mt-1 min-w-[140px] overflow-hidden rounded-xl border border-white/[0.10] bg-[#1a1a2e] shadow-xl">
+                          {openDropdown === dev._id && plans.length > 0 && typeof document !== 'undefined' && createPortal(
+                            <div
+                              ref={dropdownRef}
+                              onClick={(e) => e.stopPropagation()}
+                              className="fixed z-[9999] min-w-[160px] overflow-y-auto rounded-xl border border-white/[0.12] bg-[#1a1a2e] shadow-2xl py-1"
+                              style={{ top: dropdownPos.top, bottom: dropdownPos.bottom, right: dropdownPos.right, maxHeight: dropdownPos.maxHeight }}
+                            >
                               {plans.map((plan) => {
                                 const isCurrent = plan._id === dev.plan?._id || plan.name === planName
                                 return (
@@ -311,7 +353,8 @@ export default function Developers() {
                                   </button>
                                 )
                               })}
-                            </div>
+                            </div>,
+                            document.body
                           )}
                         </div>
                       </td>
