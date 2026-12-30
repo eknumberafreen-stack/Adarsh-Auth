@@ -8,6 +8,7 @@
  * pass through cleanly without getting locked out.
  */
 
+const mongoose = require('mongoose');
 const DeviceBan = require('../models/DeviceBan');
 const AuditLog = require('../models/AuditLog');
 const { getRedisClient } = require('../config/redis');
@@ -156,12 +157,15 @@ const banDeviceRecord = async ({
   const cleanSignals = normalizeDeviceSignals(signals);
   if (!cleanId) return null;
 
+  const safeBannedBy = bannedBy && mongoose.Types.ObjectId.isValid(String(bannedBy)) ? bannedBy : null;
+  const safeAppId = applicationId && mongoose.Types.ObjectId.isValid(String(applicationId)) ? applicationId : null;
+
   const update = {
     $set: {
       deviceId: cleanId,
       reason: reason || 'Manual device ban',
-      bannedBy,
-      ...(applicationId ? { applicationId } : {}),
+      bannedBy: safeBannedBy,
+      ...(safeAppId ? { applicationId: safeAppId } : {}),
       ...(username ? { username } : {}),
     },
   };
