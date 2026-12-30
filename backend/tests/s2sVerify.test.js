@@ -41,8 +41,8 @@ const clientAuthRouter = require('../routes/clientAuth');
 
 const APP_ID = new mongoose.Types.ObjectId();
 const USER_ID = new mongoose.Types.ObjectId();
-const APP_NAME = 'COVER EXE';
-const OWNER_ID = 'uYwqaPDGiD';
+const APP_NAME = 'TEST APP';
+const OWNER_ID = 'TestOwnerId1234';
 const APP_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const HWID = 'HWID-TEST-PC-00112233';
 const SESSION_TOKEN = 'a'.repeat(64);
