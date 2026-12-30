@@ -13,6 +13,7 @@ import {
   CheckIcon,
   ClockIcon,
   CpuChipIcon,
+  DocumentDuplicateIcon,
   EllipsisVerticalIcon,
   ExclamationTriangleIcon,
   EyeIcon,
@@ -32,8 +33,31 @@ import {
 
 type ConfirmIconType = 'delete' | 'ban' | 'reset' | 'crash' | 'warning' | 'info'
 
+const HARDWARE_ANCHOR_STYLES: Record<'MB' | 'DISK' | 'MAC', string> = {
+  MB: 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300',
+  DISK: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-300',
+  MAC: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300',
+}
+
+function extractHardwareAnchors(signals?: string[] | null): Array<'MB' | 'DISK' | 'MAC'> {
+  if (!Array.isArray(signals) || signals.length === 0) return []
+  const found = new Set<'MB' | 'DISK' | 'MAC'>()
+  for (const raw of signals) {
+    if (typeof raw !== 'string') continue
+    const s = raw.trim().toLowerCase()
+    if (s.startsWith('mb:')) found.add('MB')
+    else if (s.startsWith('disk:')) found.add('DISK')
+    else if (s.startsWith('mac:')) found.add('MAC')
+  }
+  const ordered: Array<'MB' | 'DISK' | 'MAC'> = []
+  if (found.has('MB')) ordered.push('MB')
+  if (found.has('DISK')) ordered.push('DISK')
+  if (found.has('MAC')) ordered.push('MAC')
+  return ordered
+}
+
 // ── 3-dot dropdown per user row (with crisp vector icon badges) ────────────────
-function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onResetHwid, onDelete, onForceClose }: any) {
+function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onResetHwid, onCopyDeviceId, onDelete, onForceClose }: any) {
   const [open, setOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; right: number; maxHeight: number }>({
     top: 0,
@@ -76,7 +100,7 @@ function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onRes
       const padding = 12
       const spaceBelow = Math.max(window.innerHeight - rect.bottom - padding, 0)
       const spaceAbove = Math.max(rect.top - padding, 0)
-      const menuHeight = 320
+      const menuHeight = user.deviceId ? 365 : 320
       const openUp = spaceBelow < menuHeight && spaceAbove > spaceBelow
       if (openUp) {
         setMenuPos({
@@ -141,6 +165,19 @@ function UserMenu({ user, onEdit, onBan, onPermanentBan, onUnban, onPause, onRes
             </span>
             <span>{user.paused ? 'Unpause' : 'Pause'}</span>
           </button>
+
+          {user.deviceId && (
+            <button
+              type="button"
+              onClick={() => { setOpen(false); onCopyDeviceId(user.deviceId) }}
+              className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold text-cyan-300 hover:bg-cyan-500/10 transition-colors flex items-center gap-2.5 group"
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-500/25 text-cyan-400 group-hover:scale-105 transition-transform">
+                <DocumentDuplicateIcon className="w-4 h-4" />
+              </span>
+              <span>Copy Device ID</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -326,6 +363,9 @@ export default function Users() {
   const [manualDeviceId, setManualDeviceId] = useState('')
   const [manualDeviceReason, setManualDeviceReason] = useState('')
   const [addingDeviceBan, setAddingDeviceBan] = useState(false)
+  const [copiedDeviceKey, setCopiedDeviceKey] = useState<string | null>(null)
+  const latestDeviceBansReqIdRef = useRef(0)
+  const copyFeedbackTimerRef = useRef<NodeJS.Timeout | null>(null)
 
   // Create user modal
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -500,37 +540,67 @@ export default function Users() {
     } catch { /* silent */ }
   }
 
-  const loadDeviceBans = async () => {
+  const copyDeviceId = (deviceId?: string | null, feedbackKey?: string) => {
+    if (!deviceId) return
+    navigator.clipboard.writeText(deviceId)
+    toast.success('Device ID copied!')
+    const key = feedbackKey || deviceId
+    setCopiedDeviceKey(key)
+    if (copyFeedbackTimerRef.current) clearTimeout(copyFeedbackTimerRef.current)
+    copyFeedbackTimerRef.current = setTimeout(() => {
+      setCopiedDeviceKey((prev) => (prev === key ? null : prev))
+    }, 1500)
+  }
+
+  const loadDeviceBans = async (appId = selectedApp?._id) => {
+    const reqId = ++latestDeviceBansReqIdRef.current
+    if (!appId) {
+      setDeviceBans([])
+      setLoadingDeviceBans(false)
+      return
+    }
     setLoadingDeviceBans(true)
     try {
-      const res = await api.get('/users/device-bans')
-      setDeviceBans(res.data.bans || [])
+      const res = await api.get(`/users/device-bans?applicationId=${encodeURIComponent(appId)}`)
+      if (reqId === latestDeviceBansReqIdRef.current) {
+        setDeviceBans(res.data.bans || [])
+      }
     } catch {
-      /* silent */
+      if (reqId === latestDeviceBansReqIdRef.current) {
+        setDeviceBans([])
+      }
     } finally {
-      setLoadingDeviceBans(false)
+      if (reqId === latestDeviceBansReqIdRef.current) {
+        setLoadingDeviceBans(false)
+      }
     }
   }
 
   useEffect(() => {
-    loadDeviceBans()
-  }, [])
+    setManualDeviceId('')
+    setManualDeviceReason('')
+    loadDeviceBans(selectedApp?._id)
+  }, [selectedApp?._id])
 
   const addManualDeviceBan = async () => {
-    const cleanId = manualDeviceId.trim()
-    if (cleanId.length < 8) return toast.error('Enter a valid device ID (min 8 chars)')
+    if (!selectedApp?._id) return toast.error('Select an application first')
+    const cleanTarget = manualDeviceId.trim()
+    if (!cleanTarget) return toast.error('Enter a Username or Device ID to ban')
     if (addingDeviceBan) return
     setAddingDeviceBan(true)
     try {
-      await api.post('/users/device-bans', {
-        deviceId: cleanId,
+      const res = await api.post('/users/device-bans', {
+        applicationId: selectedApp._id,
+        target: cleanTarget,
         reason: manualDeviceReason.trim() || 'Manual device ban',
-        applicationId: selectedApp?._id || null,
       })
-      toast.success('Device permanently banned')
+      toast.success(res.data?.message || 'Device permanently banned')
       setManualDeviceId('')
       setManualDeviceReason('')
-      loadDeviceBans()
+      await Promise.all([
+        loadDeviceBans(selectedApp._id),
+        loadUsers(currentPage, searchTerm, statusFilter, limit),
+      ])
     } catch (e: any) {
       toast.error(e.response?.data?.error || 'Failed to ban device')
     } finally {
@@ -539,9 +609,12 @@ export default function Users() {
   }
 
   const unbanDevice = async (deviceId: string) => {
+    if (!selectedApp?._id) return
     try {
-      await api.delete(`/users/device-bans/${encodeURIComponent(deviceId)}`)
-      toast.success('Device ban removed')
+      await api.delete(
+        `/users/device-bans/${encodeURIComponent(deviceId)}?applicationId=${encodeURIComponent(selectedApp._id)}`
+      )
+      toast.success('Device ban removed & fail counter reset')
       setDeviceBans((prev) => prev.filter((b) => b.deviceId !== deviceId))
     } catch (e: any) {
       toast.error(e.response?.data?.error || 'Failed to remove device ban')
@@ -549,17 +622,20 @@ export default function Users() {
   }
 
   const clearAllDeviceBans = async () => {
+    if (!selectedApp?._id) return
+    const appId = selectedApp._id
+    const appLabel = selectedApp.name || 'this application'
     setConfirmModal({
       show: true,
-      title: `Clear All ${deviceBans.length} Device Ban(s)?`,
-      message: 'This removes every device ban from the database and Redis cache immediately.',
+      title: `Clear All ${deviceBans.length} Device Ban(s) in ${appLabel}?`,
+      message: `This removes every device ban and resets failed-login counters for ${appLabel} immediately. Other applications are unaffected.`,
       type: 'warning',
       iconType: 'reset',
       confirmText: 'Clear All',
       onConfirm: async () => {
         setConfirmModal((prev) => ({ ...prev, show: false }))
         try {
-          const res = await api.delete('/users/device-bans')
+          const res = await api.delete(`/users/device-bans?applicationId=${encodeURIComponent(appId)}`)
           toast.success(res.data?.message || 'Cleared all device bans')
           setDeviceBans([])
         } catch (e: any) {
@@ -977,7 +1053,7 @@ export default function Users() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search username, HWID, IP..."
+                placeholder="Search username, Device ID, HWID, IP..."
                 className="w-full pl-10 pr-8 py-2.5 bg-black/45 border border-white/10 rounded-xl text-sm focus:outline-none focus:border-indigo-500/50 transition-all placeholder-gray-500 text-white"
               />
               {searchTerm && (
@@ -1205,6 +1281,56 @@ export default function Users() {
                   toast.success('HWID copied!')
                 }
 
+                const renderAnchorBadges = (signals?: string[] | null) => {
+                  const anchors = extractHardwareAnchors(signals)
+                  if (anchors.length === 0) return null
+                  return (
+                    <span className="inline-flex items-center gap-1 flex-wrap">
+                      {anchors.map((anchor) => (
+                        <span
+                          key={anchor}
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-black uppercase tracking-wider leading-none ${HARDWARE_ANCHOR_STYLES[anchor]}`}
+                          title={`Physical ${anchor === 'MB' ? 'Motherboard/SMBIOS' : anchor === 'DISK' ? 'SSD/HDD Serial' : 'NIC MAC'} anchor recorded`}
+                        >
+                          {anchor}
+                        </span>
+                      ))}
+                    </span>
+                  )
+                }
+
+                const renderUserDeviceIdCell = (user: any, keyPrefix: string) => {
+                  if (!user.deviceId) {
+                    return <span className="text-[11px] text-slate-500 italic">Not recorded</span>
+                  }
+                  const feedbackKey = `${keyPrefix}:${user._id}`
+                  const isCopied = copiedDeviceKey === feedbackKey
+                  const anchors = extractHardwareAnchors(user.deviceSignals)
+                  return (
+                    <div className="inline-flex items-center gap-1.5 max-w-full">
+                      <span
+                        className="font-mono text-[11px] text-slate-200 truncate max-w-[105px]"
+                        title={`Device ID: ${user.deviceId}${anchors.length ? ` (${anchors.join(', ')})` : ''}`}
+                      >
+                        {user.deviceId.length > 12 ? `${user.deviceId.slice(0, 12)}…` : user.deviceId}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyDeviceId(user.deviceId, feedbackKey)}
+                        aria-label={`Copy Device ID for ${user.username}`}
+                        title={`Copy full Device ID (${user.deviceId})`}
+                        className={`inline-flex items-center justify-center h-6 w-6 shrink-0 rounded-md border transition-all active:scale-95 ${
+                          isCopied
+                            ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                            : 'bg-white/[0.04] hover:bg-indigo-500/15 border-white/10 hover:border-indigo-500/35 text-slate-300 hover:text-indigo-300'
+                        }`}
+                      >
+                        {isCopied ? <CheckIcon className="w-3.5 h-3.5 stroke-[2.5]" /> : <DocumentDuplicateIcon className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  )
+                }
+
                 return (
                   <>
                     {/* Mobile & Tablet Card View (< lg) */}
@@ -1274,6 +1400,7 @@ export default function Users() {
                                   onUnban={unbanUser}
                                   onPause={pauseUser}
                                   onResetHwid={resetHwid}
+                                  onCopyDeviceId={copyDeviceId}
                                   onDelete={deleteUser}
                                   onForceClose={forceCloseUser}
                                 />
@@ -1284,6 +1411,14 @@ export default function Users() {
                                 <div className="col-span-2 flex items-center justify-between gap-2 pb-2 border-b border-white/[0.05]">
                                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Expiry</span>
                                   <span className="font-semibold text-slate-200 text-right">{renderUserExpiry(user)}</span>
+                                </div>
+
+                                <div className="col-span-2 flex items-center justify-between gap-2 pb-2 border-b border-white/[0.05]">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Device ID</span>
+                                    {renderAnchorBadges(user.deviceSignals)}
+                                  </div>
+                                  <div className="shrink-0">{renderUserDeviceIdCell(user, 'mob')}</div>
                                 </div>
 
                                 <div className="min-w-0">
@@ -1353,18 +1488,19 @@ export default function Users() {
                                 />
                               </div>
                             </th>
-                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Username</th>
-                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Status</th>
-                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">HWID</th>
-                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created</th>
-                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Last Login</th>
-                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Last IP</th>
-                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Expiry</th>
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Username</th>
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Status</th>
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Device ID</th>
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">HWID</th>
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created</th>
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Last Login</th>
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Last IP</th>
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Expiry</th>
                             {showCreatedBy && (
-                              <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created By</th>
+                              <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">Created By</th>
                             )}
-                            <th className="px-4 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">HWID Lock</th>
-                            <th className="px-4 py-4" />
+                            <th className="px-3 py-4 text-xs font-bold uppercase tracking-wider text-slate-400">HWID Lock</th>
+                            <th className="px-3 py-4" />
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-white/[0.04]">
@@ -1388,7 +1524,7 @@ export default function Users() {
                                   />
                                 </td>
 
-                                <td className="px-4 py-4">
+                                <td className="px-3 py-4">
                                   <div className="flex items-center gap-2.5">
                                     {onlineUsers[user._id] !== undefined && (
                                       <span className="relative flex h-2 w-2 shrink-0">
@@ -1405,9 +1541,16 @@ export default function Users() {
                                   </div>
                                 </td>
 
-                                <td className="px-4 py-4">{renderUserStatusBadge(user)}</td>
+                                <td className="px-3 py-4">{renderUserStatusBadge(user)}</td>
 
-                                <td className="px-4 py-4 font-mono text-xs text-slate-400">
+                                <td className="px-3 py-4 whitespace-nowrap">
+                                  <div className="flex flex-col gap-1">
+                                    {renderUserDeviceIdCell(user, 'desk')}
+                                    {renderAnchorBadges(user.deviceSignals)}
+                                  </div>
+                                </td>
+
+                                <td className="px-3 py-4 font-mono text-xs text-slate-400">
                                   <button
                                     onClick={() => copyUserHwid(user.hwid)}
                                     className="hover:text-indigo-400 transition-colors cursor-pointer text-left"
@@ -1417,33 +1560,33 @@ export default function Users() {
                                   </button>
                                 </td>
 
-                                <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
+                                <td className="px-3 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
                                   {formatToDDMMYYYY(user.createdAt, 'Unknown', true)}
                                 </td>
 
-                                <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
+                                <td className="px-3 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
                                   {formatToDDMMYYYY(user.lastLogin, 'Never', true)}
                                 </td>
 
-                                <td className="px-4 py-4 text-xs font-mono text-slate-400">
+                                <td className="px-3 py-4 text-xs font-mono text-slate-400">
                                   {user.lastIp || 'N/A'}
                                 </td>
 
-                                <td className="px-4 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
+                                <td className="px-3 py-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
                                   {renderUserExpiry(user)}
                                 </td>
 
                                 {showCreatedBy && (
-                                  <td className="px-4 py-4">
+                                  <td className="px-3 py-4">
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/25 text-xs font-bold text-indigo-300 uppercase tracking-wider">
                                       {getCreatorDisplay(user.createdBy, selectedApp?.userId)}
                                     </span>
                                   </td>
                                 )}
 
-                                <td className="px-4 py-4">{renderHwidLockBadge(user)}</td>
+                                <td className="px-3 py-4">{renderHwidLockBadge(user)}</td>
 
-                                <td className="px-4 py-4 text-right">
+                                <td className="px-3 py-4 text-right">
                                   <UserMenu
                                     user={user}
                                     onEdit={openEditModal}
@@ -1452,6 +1595,7 @@ export default function Users() {
                                     onUnban={unbanUser}
                                     onPause={pauseUser}
                                     onResetHwid={resetHwid}
+                                    onCopyDeviceId={copyDeviceId}
                                     onDelete={deleteUser}
                                     onForceClose={forceCloseUser}
                                   />
@@ -1955,16 +2099,23 @@ export default function Users() {
       {/* ── Device Bans Manager Modal ───────────────────────────────────── */}
       {showDeviceBansModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-modal-backdrop">
-          <div className="modal-card w-full max-w-lg">
+          <div className="modal-card w-full max-w-xl">
             <div className="flex items-start justify-between mb-4">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
                   <ShieldExclamationIcon className="w-5 h-5" />
                 </span>
                 <div>
-                  <h2 className="text-lg font-bold text-white">Device Bans</h2>
-                  <p className="text-xs text-slate-400">
-                    {deviceBans.length} permanently banned physical device(s)
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-lg font-bold text-white">Device Bans</h2>
+                    {selectedApp?.name && (
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                        {selectedApp.name}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {deviceBans.length} permanently banned physical device(s) in this application
                   </p>
                 </div>
               </div>
@@ -1973,20 +2124,32 @@ export default function Users() {
               </button>
             </div>
 
-            {/* Manual Device Ban input */}
+            {/* Username or Device ID Ban input */}
             <div className="mb-4 rounded-xl border border-white/[0.08] bg-black/35 p-3 space-y-2">
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={manualDeviceId}
                   onChange={(e) => setManualDeviceId(e.target.value)}
-                  placeholder="Enter Device ID / HWID to ban..."
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      addManualDeviceBan()
+                    }
+                  }}
+                  placeholder="Enter Username or Device ID..."
                   className="flex-1 px-3 py-2 bg-dark-bg border border-dark-border rounded-lg text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-rose-500/50"
                 />
                 <input
                   type="text"
                   value={manualDeviceReason}
                   onChange={(e) => setManualDeviceReason(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      addManualDeviceBan()
+                    }
+                  }}
                   placeholder="Reason (optional)"
                   className="sm:w-36 px-3 py-2 bg-dark-bg border border-dark-border rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500/50"
                 />
@@ -1999,6 +2162,12 @@ export default function Users() {
                   {addingDeviceBan ? 'Banning...' : 'Ban Device'}
                 </button>
               </div>
+              <p className="text-[11px] text-slate-400 leading-snug">
+                Enter a <span className="text-slate-200 font-semibold">Username</span> to auto-lock their{' '}
+                <span className="text-indigo-300 font-semibold">MB</span> /{' '}
+                <span className="text-cyan-300 font-semibold">DISK</span> /{' '}
+                <span className="text-emerald-300 font-semibold">MAC</span> hardware anchors &amp; terminate active sessions, or paste a full <span className="text-slate-200 font-semibold">Device ID</span>.
+              </p>
             </div>
 
             {loadingDeviceBans ? (
@@ -2007,38 +2176,91 @@ export default function Users() {
               </div>
             ) : deviceBans.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] py-10 text-center text-xs text-slate-400">
-                No devices are currently banned.
+                No devices are currently banned in {selectedApp?.name || 'this application'}.
               </div>
             ) : (
-              <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
-                {deviceBans.map((ban: any) => (
-                  <div
-                    key={ban._id || ban.deviceId}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/40 px-4 py-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <p className="font-mono text-xs font-bold text-white truncate">{ban.deviceId}</p>
-                        {Array.isArray(ban.signals) && ban.signals.length > 0 && (
-                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/25 text-[10px] font-bold text-indigo-300">
-                            {ban.signals.length} HW
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                        {ban.username ? `${ban.username} • ` : ''}{ban.reason || 'Manual device ban'} • {formatToDDMMYYYY(ban.createdAt, 'Unknown', true)}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => unbanDevice(ban.deviceId)}
-                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-bold transition-all active:scale-95"
+              <div className="max-h-80 overflow-y-auto space-y-2.5 pr-1">
+                {deviceBans.map((ban: any) => {
+                  const anchors = extractHardwareAnchors(ban.signals)
+                  const copyKey = `ban:${ban._id || ban.deviceId}`
+                  const isCopied = copiedDeviceKey === copyKey
+                  return (
+                    <div
+                      key={ban._id || ban.deviceId}
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-white/[0.07] bg-black/40 px-3.5 py-3"
                     >
-                      <CheckBadgeIcon className="w-4 h-4" />
-                      Unban
-                    </button>
-                  </div>
-                ))}
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {ban.username && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-[11px] font-bold text-rose-200">
+                              @{ban.username}
+                            </span>
+                          )}
+                          {anchors.length > 0 ? (
+                            anchors.map((anchor) => (
+                              <span
+                                key={anchor}
+                                className={`px-1.5 py-0.5 rounded border text-[10px] font-black uppercase tracking-wider leading-none ${HARDWARE_ANCHOR_STYLES[anchor]}`}
+                                title={`${anchor === 'MB' ? 'Motherboard/SMBIOS' : anchor === 'DISK' ? 'SSD/HDD Serial' : 'NIC MAC'} anchor locked`}
+                              >
+                                {anchor}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded border border-white/10 bg-white/[0.04] text-[10px] font-semibold uppercase tracking-wider text-slate-400 leading-none">
+                              ID Lock
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <code
+                            className="font-mono text-[11px] font-semibold text-slate-100 bg-white/[0.04] border border-white/[0.07] rounded-md px-2 py-1 truncate max-w-full"
+                            title={ban.deviceId}
+                          >
+                            {ban.deviceId}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => copyDeviceId(ban.deviceId, copyKey)}
+                            aria-label={`Copy full Device ID ${ban.deviceId}`}
+                            title="Copy full Device ID"
+                            className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-bold uppercase tracking-wider transition-all active:scale-95 ${
+                              isCopied
+                                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                : 'bg-white/[0.05] hover:bg-indigo-500/15 border-white/10 hover:border-indigo-500/35 text-slate-300 hover:text-indigo-200'
+                            }`}
+                          >
+                            {isCopied ? (
+                              <>
+                                <CheckIcon className="w-3.5 h-3.5 stroke-[2.5]" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <DocumentDuplicateIcon className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {ban.reason || 'Manual device ban'} • {formatToDDMMYYYY(ban.createdAt, 'Unknown', true)}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => unbanDevice(ban.deviceId)}
+                        className="self-end sm:self-center shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-bold transition-all active:scale-95"
+                      >
+                        <CheckBadgeIcon className="w-4 h-4" />
+                        Unban
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             )}
 

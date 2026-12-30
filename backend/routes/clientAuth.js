@@ -35,6 +35,8 @@ const {
   hwidMismatchEmbed,
 } = require('../utils/discord');
 const { getUserPlanWithUsage } = require('../services/planService');
+const { clearUserRedisSessions } = require('../services/userPause');
+const Session = require('../models/Session');
 
 const router = express.Router();
 
@@ -303,7 +305,10 @@ router.post('/s2s-verify',
     for (const id of devIdSet) devClauses.push({ deviceId: id });
     if (combinedSigs.length > 0) devClauses.push({ signals: { $in: combinedSigs } });
     if (devClauses.length > 0) {
-      const bannedDev = await DeviceBan.exists({ $or: devClauses });
+      const bannedDev = await DeviceBan.exists({
+        applicationId: { $in: [application._id, null] },
+        $or: devClauses,
+      });
       if (bannedDev) {
         purgeSession();
         return respondSigned(403, {
@@ -354,10 +359,11 @@ router.post('/admin-device-ban',
       return res.status(401).json({ success: false, message: 'Unauthorized.' });
     }
 
-    const { action = 'list', deviceId = '', signals = [], username = '', reason = 'Admin device ban' } = req.body || {};
+    const { action = 'list', deviceId = '', signals = [], username = '', reason = 'Admin device ban', appName = '' } = req.body || {};
     const cleanAction = String(action).trim().toLowerCase();
     const cleanTarget = String(deviceId || '').trim().toLowerCase();
     const cleanUser = String(username || '').trim();
+    const cleanAppName = String(appName || '').trim();
 
     const pubKey = getAdminEd25519Key();
     if (!pubKey) {
@@ -386,13 +392,30 @@ router.post('/admin-device-ban',
       await redis.setEx(nonceKey, S2S_NONCE_TTL_SEC, '1');
     } catch {}
 
+    let matchedApp = null;
+    if (cleanAppName) {
+      const escApp = cleanAppName.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&').replace(/\s+/g, '\\s*');
+      matchedApp = await Application.findOne({ name: new RegExp(`^${escApp}$`, 'i') })
+        .select('_id name ownerId')
+        .lean();
+      if (!matchedApp) {
+        return res.status(404).json({ success: false, message: `Application '${cleanAppName}' not found.` });
+      }
+    }
+
     if (cleanAction === 'list') {
-      const bans = await DeviceBan.find({})
+      const listFilter = matchedApp ? { applicationId: matchedApp._id } : {};
+      const bans = await DeviceBan.find(listFilter)
         .sort({ createdAt: -1 })
         .limit(100)
-        .select('deviceId signals username reason bannedBy createdAt')
+        .select('deviceId signals username reason bannedBy applicationId createdAt')
         .lean();
-      return res.json({ success: true, count: bans.length, bans });
+      return res.json({
+        success: true,
+        count: bans.length,
+        ...(matchedApp ? { appName: matchedApp.name, applicationId: matchedApp._id } : {}),
+        bans,
+      });
     }
 
     if (cleanAction === 'ban') {
@@ -403,11 +426,20 @@ router.post('/admin-device-ban',
       // Support Ban by Username: auto-resolve user's stored hardware anchors (mb:, disk:, mac:, deviceId)
       if (!normId && normSigs.length === 0 && cleanUser) {
         const esc = cleanUser.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        targetUserDoc = await AppUser.findOne({ username: new RegExp(`^${esc}$`, 'i') })
+        const userFilter = {
+          username: new RegExp(`^${esc}$`, 'i'),
+          ...(matchedApp ? { applicationId: matchedApp._id } : {}),
+        };
+        targetUserDoc = await AppUser.findOne(userFilter)
           .select('_id username applicationId deviceId deviceSignals')
           .lean();
         if (!targetUserDoc) {
-          return res.status(404).json({ success: false, message: `User '${cleanUser}' not found.` });
+          return res.status(404).json({
+            success: false,
+            message: matchedApp
+              ? `User '${cleanUser}' not found in '${matchedApp.name}'.`
+              : `User '${cleanUser}' not found.`,
+          });
         }
         normId = normalizeDeviceId(targetUserDoc.deviceId);
         normSigs = normalizeDeviceSignals(targetUserDoc.deviceSignals || []);
@@ -419,13 +451,20 @@ router.post('/admin-device-ban',
       if (!normId && normSigs.length === 0) {
         return res.status(400).json({ success: false, message: 'Provide deviceId, hardware signals, or username.' });
       }
+
+      const resolvedAppId = matchedApp?._id || targetUserDoc?.applicationId || null;
+      if (targetUserDoc) {
+        await Session.deleteMany({ userId: targetUserDoc._id }).catch(() => {});
+        await clearUserRedisSessions(redis, targetUserDoc._id, resolvedAppId);
+      }
+
       const record = await banDeviceRecord({
         deviceId: normId || normSigs[0],
         signals: normSigs,
         username: (targetUserDoc?.username || cleanUser) || null,
         reason: String(reason || 'Admin device ban').slice(0, 160),
         bannedBy: null,
-        applicationId: targetUserDoc?.applicationId || null,
+        applicationId: resolvedAppId,
         redis,
       });
       return res.json({ success: true, action: 'ban', ban: record });
@@ -444,16 +483,29 @@ router.post('/admin-device-ban',
       if (orClauses.length === 0) {
         return res.status(400).json({ success: false, message: 'Provide deviceId, signal, or username to unban.' });
       }
-      const matched = await DeviceBan.find({ $or: orClauses }).select('deviceId signals').lean();
+      const unbanFilter = matchedApp
+        ? { applicationId: matchedApp._id, $or: orClauses }
+        : { $or: orClauses };
+      const matched = await DeviceBan.find(unbanFilter).select('applicationId deviceId signals').lean();
       if (matched.length > 0) {
         await DeviceBan.deleteMany({ _id: { $in: matched.map((m) => m._id) } });
-        await clearDeviceBanCache(redis, matched);
+        await clearDeviceBanCache(redis, matched, matchedApp?._id || null);
         for (const doc of matched) {
-          await clearFailedLoginDeviceCounter({ deviceId: doc.deviceId, signals: doc.signals || [], redis });
+          await clearFailedLoginDeviceCounter({
+            applicationId: doc.applicationId || matchedApp?._id || null,
+            deviceId: doc.deviceId,
+            signals: doc.signals || [],
+            redis,
+          });
         }
       }
       if (normId || normSigs.length > 0) {
-        await clearFailedLoginDeviceCounter({ deviceId: normId, signals: normSigs, redis });
+        await clearFailedLoginDeviceCounter({
+          applicationId: matchedApp?._id || null,
+          deviceId: normId,
+          signals: normSigs,
+          redis,
+        });
       }
       return res.json({ success: true, action: 'unban', removedCount: matched.length });
     }
@@ -663,6 +715,7 @@ router.post('/register',
     }
 
     const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
+    clearFailedLoginDeviceCounter({ applicationId: req.application._id, deviceId: req.deviceId, signals: req.deviceSignals }).catch(() => {});
     const [, sessionToken] = await Promise.all([
       License.findByIdAndUpdate(license._id, { usedBy: user._id, expiryDate }),
       createSession(user._id, req.application._id, hwid, ip, enforceSingleSession)
@@ -886,7 +939,7 @@ router.post('/login',
     user.lastIp = ip;
     user.failedLoginCount = 0;
 
-    clearFailedLoginDeviceCounter({ deviceId: req.deviceId, signals: req.deviceSignals }).catch(() => {});
+    clearFailedLoginDeviceCounter({ applicationId: req.application._id, deviceId: req.deviceId, signals: req.deviceSignals }).catch(() => {});
 
     const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
     const [sessionToken] = await Promise.all([
@@ -1035,7 +1088,7 @@ router.post('/license',
       user.trackIp(ip);
       user.lastLogin = new Date();
       user.lastIp = ip;
-      clearFailedLoginDeviceCounter({ deviceId: req.deviceId, signals: req.deviceSignals }).catch(() => {});
+      clearFailedLoginDeviceCounter({ applicationId: req.application._id, deviceId: req.deviceId, signals: req.deviceSignals }).catch(() => {});
 
       const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
       const [sessionToken] = await Promise.all([
@@ -1105,6 +1158,7 @@ router.post('/license',
     });
 
     const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
+    clearFailedLoginDeviceCounter({ applicationId: req.application._id, deviceId: req.deviceId, signals: req.deviceSignals }).catch(() => {});
     const [, sessionToken] = await Promise.all([
       License.findByIdAndUpdate(license._id, { usedBy: user._id, expiryDate }),
       createSession(user._id, req.application._id, hwid, ip, enforceSingleSession)

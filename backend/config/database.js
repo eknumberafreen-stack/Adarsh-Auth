@@ -35,6 +35,18 @@ const connectDB = async () => {
       // Index likely doesn't exist or was already dropped
     }
 
+    // Drop legacy global unique index on devicebans.deviceId so per-app { applicationId: 1, deviceId: 1 } unique index applies cleanly
+    try {
+      const devBanIndexes = await mongoose.connection.collection('devicebans').indexes();
+      const legacyGlobalIdx = devBanIndexes.find((idx) => idx.name === 'deviceId_1' && idx.unique);
+      if (legacyGlobalIdx) {
+        await mongoose.connection.collection('devicebans').dropIndex('deviceId_1');
+        console.log('🗑️ Legacy global unique index on devicebans.deviceId dropped (migrated to per-application scope)');
+      }
+    } catch (e) {
+      // Collection or index doesn't exist yet
+    }
+
   } catch (error) {
     console.error('❌ MongoDB Connection Failed:', error.message);
     // Print a helpful troubleshooting hint for Railway/Atlas users

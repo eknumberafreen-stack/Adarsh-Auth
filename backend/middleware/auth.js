@@ -57,8 +57,8 @@ const verifyOwner = (req, res, next) => {
 const verifyAppAccess = (requiredPermission) => {
   return async (req, res, next) => {
     try {
-      // The appId might be in req.params.applicationId, req.body.applicationId, or req.params.id
-      const appId = req.params.applicationId || req.body.applicationId || req.params.id;
+      // The appId might be in req.params.applicationId, req.body.applicationId, req.query.applicationId, or req.params.id
+      const appId = req.params.applicationId || req.body?.applicationId || req.query?.applicationId || req.params.id;
       
       if (!appId) {
         return res.status(400).json({ error: 'Application ID is required' });

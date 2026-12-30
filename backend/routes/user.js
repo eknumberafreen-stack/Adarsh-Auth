@@ -14,6 +14,7 @@ const { checkPlanLimit } = require('../middleware/planLimit');
 const {
   banDeviceRecord,
   clearDeviceBanCache,
+  clearFailedLoginDeviceCounter,
   normalizeDeviceId,
   normalizeDeviceSignals,
 } = require('../middleware/deviceBan');
@@ -544,73 +545,162 @@ router.post('/create',
     res.status(201).json({ message: 'User created successfully', user });
   }));
 
-// ─── Device Ban management (placed before /:id routes to avoid Express param collisions)
-const getVisibleDeviceBanFilter = async (req) => {
-  const ownerEmail = process.env.OWNER_EMAIL;
-  if (!ownerEmail || req.user?.email === ownerEmail) {
-    return {};
-  }
-  const ownedApps = await Application.find({ userId: req.userId }).select('_id team.userId').lean();
-  const appIds = ownedApps.map((a) => a._id);
-  const teamIds = ownedApps.flatMap((a) => (a.team || []).map((m) => m.userId)).filter(Boolean);
-  return {
-    $or: [
-      { bannedBy: req.userId },
-      { bannedBy: null },
-      ...(teamIds.length > 0 ? [{ bannedBy: { $in: teamIds } }] : []),
-      ...(appIds.length > 0 ? [{ applicationId: { $in: appIds } }] : []),
-    ],
-  };
+// ─── Per-Application Device Ban management (placed before /:id routes to avoid Express param collisions)
+const looksLikeDirectDeviceIdentifier = (val) => {
+  if (typeof val !== 'string') return false;
+  const clean = val.trim().toLowerCase();
+  if (/^(mb|disk|mac):[a-f0-9]{10,}$/.test(clean)) return true;
+  if (/^[a-f0-9]{24,160}$/.test(clean)) return true;
+  if (clean.startsWith('dev_') && clean.length >= 12) return true;
+  return clean.length >= 24;
 };
 
-router.get('/device-bans', asyncHandler(async (req, res) => {
-  const filter = await getVisibleDeviceBanFilter(req);
-  const bans = await DeviceBan.find(filter).sort({ createdAt: -1 }).lean();
+router.get('/device-bans', verifyAppAccess(), asyncHandler(async (req, res) => {
+  const appId = req.application._id;
+  const bans = await DeviceBan.find({ applicationId: appId }).sort({ createdAt: -1 }).lean();
   res.json({ bans });
 }));
 
-router.post('/device-bans', asyncHandler(async (req, res) => {
-  const deviceId = normalizeDeviceId(req.body?.deviceId);
-  const signals = normalizeDeviceSignals(req.body?.signals);
-  const username = typeof req.body?.username === 'string' && req.body.username.trim() ? req.body.username.trim() : null;
-  const reason = typeof req.body?.reason === 'string' && req.body.reason.trim() ? req.body.reason.trim() : 'Manual device ban';
+router.post('/device-bans', verifyAppAccess('manage_users'), asyncHandler(async (req, res) => {
+  const appId = req.application._id;
+  const redis = getSafeRedis();
+  const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
+    ? req.body.reason.trim()
+    : 'Manual device ban';
 
-  if (!deviceId) {
-    return res.status(400).json({ error: 'Valid deviceId (min 8 chars) is required' });
+  const rawTarget = typeof req.body?.target === 'string' ? req.body.target.trim() : '';
+  const explicitUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+  const explicitDeviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId.trim() : '';
+  const lookupInput = rawTarget || explicitUsername || explicitDeviceId;
+
+  if (!lookupInput) {
+    return res.status(400).json({ error: 'Enter a Username or Device ID to ban.' });
+  }
+
+  let deviceId = null;
+  let signals = normalizeDeviceSignals(req.body?.signals);
+  let resolvedUsername = explicitUsername || null;
+  let matchedUser = null;
+
+  // 1. Check if input matches an AppUser username in the selected application
+  const userByUsername = await AppUser.findOne({
+    applicationId: appId,
+    username: new RegExp(`^${escapeRegex(lookupInput)}$`, 'i'),
+  }).select('_id username deviceId deviceSignals').lean();
+
+  if (userByUsername) {
+    matchedUser = userByUsername;
+    resolvedUsername = userByUsername.username;
+    deviceId = normalizeDeviceId(userByUsername.deviceId);
+    signals = normalizeDeviceSignals([...(userByUsername.deviceSignals || []), ...signals]);
+
+    if (!deviceId && signals.length === 0) {
+      return res.status(400).json({
+        error: `User '${userByUsername.username}' has not logged in with a hardware-fingerprint client yet.`,
+      });
+    }
+  } else if (explicitUsername && !explicitDeviceId && !rawTarget) {
+    return res.status(404).json({
+      error: `User '${explicitUsername}' not found in ${req.application.name}.`,
+    });
+  } else {
+    // 2. Not a username in this app — treat as Device ID (and attach user info/kill sessions if a user in this app owns it)
+    if (rawTarget && !explicitDeviceId && !looksLikeDirectDeviceIdentifier(rawTarget)) {
+      return res.status(404).json({
+        error: `User '${rawTarget}' not found in ${req.application.name} (or enter a valid full Device ID).`,
+      });
+    }
+
+    deviceId = normalizeDeviceId(explicitDeviceId || rawTarget);
+    if (!deviceId && signals.length === 0) {
+      return res.status(400).json({ error: 'Valid Username or Device ID (min 8 chars) is required.' });
+    }
+
+    if (deviceId) {
+      const userByDevice = await AppUser.findOne({
+        applicationId: appId,
+        deviceId,
+      }).select('_id username deviceId deviceSignals').lean();
+      if (userByDevice) {
+        matchedUser = userByDevice;
+        resolvedUsername = resolvedUsername || userByDevice.username;
+        signals = normalizeDeviceSignals([...(userByDevice.deviceSignals || []), ...signals]);
+      }
+    }
+  }
+
+  if (matchedUser) {
+    await Session.deleteMany({ userId: matchedUser._id });
+    await clearUserRedisSessions(redis, matchedUser._id, appId);
   }
 
   const ban = await banDeviceRecord({
-    deviceId,
+    deviceId: deviceId || signals[0],
     signals,
-    username,
+    username: resolvedUsername,
     reason,
     bannedBy: req.userId,
-    applicationId: req.body?.applicationId || null,
+    applicationId: appId,
+    redis,
   });
 
-  res.json({ message: 'Device banned permanently', ban });
+  res.json({
+    message: matchedUser
+      ? `Permanently banned physical device for '${matchedUser.username}'`
+      : 'Device banned permanently',
+    ban,
+  });
 }));
 
-router.delete('/device-bans', asyncHandler(async (req, res) => {
-  const filter = await getVisibleDeviceBanFilter(req);
-  const toDelete = await DeviceBan.find(filter).select('deviceId signals').lean();
+router.delete('/device-bans', verifyAppAccess('manage_users'), asyncHandler(async (req, res) => {
+  const appId = req.application._id;
+  const redis = getSafeRedis();
+  const toDelete = await DeviceBan.find({ applicationId: appId }).select('applicationId deviceId signals').lean();
 
   if (toDelete.length > 0) {
-    await DeviceBan.deleteMany({ deviceId: { $in: toDelete.map((b) => b.deviceId) } });
-    await clearDeviceBanCache(getSafeRedis(), toDelete);
+    await DeviceBan.deleteMany({ applicationId: appId });
+    await clearDeviceBanCache(redis, toDelete, appId);
+    await Promise.all(
+      toDelete.map((doc) =>
+        clearFailedLoginDeviceCounter({
+          applicationId: appId,
+          deviceId: doc.deviceId,
+          signals: doc.signals || [],
+          redis,
+        })
+      )
+    );
   }
 
   res.json({ message: `Cleared ${toDelete.length} device ban(s)`, cleared: toDelete.length });
 }));
 
-router.delete('/device-bans/:deviceId', asyncHandler(async (req, res) => {
+router.delete('/device-bans/:deviceId', verifyAppAccess('manage_users'), asyncHandler(async (req, res) => {
+  const appId = req.application._id;
+  const redis = getSafeRedis();
   const deviceId = normalizeDeviceId(decodeURIComponent(req.params.deviceId || ''));
   if (!deviceId) return res.status(400).json({ error: 'Invalid deviceId' });
-  const filter = await getVisibleDeviceBanFilter(req);
-  const existing = await DeviceBan.findOne({ $and: [filter, { deviceId }] }).select('deviceId signals').lean();
+
+  const existing = await DeviceBan.findOne({ applicationId: appId, deviceId })
+    .select('applicationId deviceId signals')
+    .lean();
+
   if (existing) {
-    await DeviceBan.deleteOne({ $and: [filter, { deviceId }] });
-    await clearDeviceBanCache(getSafeRedis(), [existing]);
+    await DeviceBan.deleteOne({ applicationId: appId, deviceId });
+    await clearDeviceBanCache(redis, [existing], appId);
+    await clearFailedLoginDeviceCounter({
+      applicationId: appId,
+      deviceId: existing.deviceId,
+      signals: existing.signals || [],
+      redis,
+    });
+  } else {
+    await clearFailedLoginDeviceCounter({
+      applicationId: appId,
+      deviceId,
+      signals: [],
+      redis,
+    });
   }
 
   res.json({ message: 'Device ban removed', deviceId });

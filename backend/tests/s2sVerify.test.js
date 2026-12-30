@@ -32,10 +32,16 @@ const mockRedis = {
   async hGetAll(k) { return hashes.has(k) ? { ...hashes.get(k) } : {}; },
   async del(k) { kv.delete(k); hashes.delete(k); sets.delete(k); return 1; },
   async sRem(k, v) { if (sets.has(k)) sets.get(k).delete(v); return 1; },
+  async sMembers(k) { return sets.has(k) ? Array.from(sets.get(k)) : []; },
 };
 
 redisMod.getRedisClient = () => mockRedis;
 Config.get = async () => false;
+
+// Ephemeral Ed25519 keypair for testing /api/client/admin-device-ban without exposing real keys
+const adminEdPair = crypto.generateKeyPairSync('ed25519');
+const rawPub32 = adminEdPair.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32);
+process.env.ADMIN_DEVICE_BAN_ED25519_PUB_B64 = rawPub32.toString('base64');
 
 const clientAuthRouter = require('../routes/clientAuth');
 
@@ -53,6 +59,7 @@ let mockApp;
 let mockUser;
 let mockBlacklisted;
 let mockDeviceBanned;
+let lastDeviceBanFilter;
 
 const makeQuery = (val) => ({
   select() { return this; },
@@ -63,7 +70,10 @@ const makeQuery = (val) => ({
 Application.findOne = () => makeQuery(mockApp);
 AppUser.findById = () => makeQuery(mockUser);
 License.exists = async () => (mockBlacklisted ? { _id: new mongoose.Types.ObjectId() } : null);
-DeviceBan.exists = async () => (mockDeviceBanned ? { _id: new mongoose.Types.ObjectId() } : null);
+DeviceBan.exists = async (filter) => {
+  lastDeviceBanFilter = filter;
+  return mockDeviceBanned ? { _id: new mongoose.Types.ObjectId() } : null;
+};
 
 function postJson(port, body, sigOverride) {
   const ts = body.timestamp ?? String(Date.now());
@@ -227,12 +237,166 @@ describe('POST /api/client/s2s-verify live Cloudflare S2S verification', () => {
     assert.equal(r.status, 403);
     assert.equal(r.body.code, 'HWID_MISMATCH');
 
-    // Device ban
+    // Device ban (scoped strictly to application._id + legacy null records)
     mockDeviceBanned = true;
+    lastDeviceBanFilter = null;
     r = await postJson(port, {});
     assert.equal(r.status, 403);
     assert.equal(r.body.code, 'DEVICE_BANNED');
+    assert.ok(lastDeviceBanFilter, 'DeviceBan.exists must be queried with per-app filter');
+    assert.deepEqual(
+      lastDeviceBanFilter.applicationId.$in.map((v) => (v ? String(v) : null)),
+      [String(APP_ID), null],
+      's2s-verify DeviceBan lookup must scope to current application._id (plus legacy null)'
+    );
+  });
 
-    server.close();
+  test('POST /api/client/admin-device-ban supports Ed25519 signed list/ban/unban with optional appName filter', async () => {
+    const Session = require('../models/Session');
+    const AuditLog = require('../models/AuditLog');
+    const origAppUserFindOne = AppUser.findOne;
+    const origDevBanFind = DeviceBan.find;
+    const origDevBanUpsert = DeviceBan.findOneAndUpdate;
+    const origDevBanDeleteMany = DeviceBan.deleteMany;
+    const origSessionDeleteMany = Session.deleteMany;
+    const origAuditCreate = AuditLog.create;
+
+    const OTHER_APP_ID = new mongoose.Types.ObjectId();
+    const adminBanStore = [
+      {
+        _id: new mongoose.Types.ObjectId(),
+        applicationId: OTHER_APP_ID,
+        deviceId: 'dev_other_app_999999999',
+        signals: ['mb:999999999999'],
+        username: 'other_app_user',
+        reason: 'Other app ban',
+        createdAt: new Date(),
+      },
+    ];
+
+    AppUser.findOne = (filter) =>
+      makeQuery(
+        String(filter.applicationId) === String(APP_ID)
+          ? {
+              _id: USER_ID,
+              username: 'legit_player',
+              applicationId: APP_ID,
+              deviceId: 'dev_clean_1234567890',
+              deviceSignals: ['mb:1234567890ab', 'disk:abcdef123456'],
+            }
+          : null
+      );
+
+    DeviceBan.find = (filter = {}) => {
+      const filtered = adminBanStore.filter((b) =>
+        filter.applicationId ? String(b.applicationId) === String(filter.applicationId) : true
+      );
+      return {
+        sort() { return this; },
+        limit() { return this; },
+        select() { return this; },
+        lean: async () => filtered.map((x) => ({ ...x })),
+      };
+    };
+
+    DeviceBan.findOneAndUpdate = async (filter, update) => {
+      const doc = {
+        _id: new mongoose.Types.ObjectId(),
+        applicationId: filter.applicationId,
+        deviceId: filter.deviceId,
+        signals: update.$addToSet?.signals?.$each || [],
+        ...(update.$set || {}),
+        createdAt: new Date(),
+      };
+      adminBanStore.push(doc);
+      return doc;
+    };
+
+    DeviceBan.deleteMany = async (filter) => {
+      const ids = new Set((filter._id?.$in || []).map(String));
+      for (let i = adminBanStore.length - 1; i >= 0; i--) {
+        if (ids.has(String(adminBanStore[i]._id))) adminBanStore.splice(i, 1);
+      }
+      return { deletedCount: ids.size };
+    };
+
+    Session.deleteMany = async () => ({ deletedCount: 1 });
+    AuditLog.create = async () => ({});
+
+    const postAdmin = (body) => {
+      const tsRaw = String(Date.now());
+      const nonce = crypto.randomBytes(12).toString('hex');
+      const cleanAction = String(body.action || 'list').trim().toLowerCase();
+      const cleanTarget = String(body.deviceId || '').trim().toLowerCase();
+      const cleanUser = String(body.username || '').trim();
+      const canonical = `ADARSH_DEVBAN_ADMIN_V1|${cleanAction}|${cleanTarget}|${cleanUser}|${tsRaw}|${nonce}`;
+      const sigB64 = crypto.sign(null, Buffer.from(canonical, 'utf8'), adminEdPair.privateKey).toString('base64');
+      const raw = JSON.stringify(body);
+      return new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: '127.0.0.1',
+            port,
+            path: '/api/client/admin-device-ban',
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(raw),
+              'x-admin-ts': tsRaw,
+              'x-admin-nonce': nonce,
+              'x-admin-ed-sig': sigB64,
+            },
+          },
+          (res) => {
+            let data = '';
+            res.on('data', (c) => (data += c));
+            res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(data) }));
+          }
+        );
+        req.on('error', reject);
+        req.write(raw);
+        req.end();
+      });
+    };
+
+    try {
+      // 1) List scoped by appName -> excludes OTHER_APP_ID ban
+      const listBefore = await postAdmin({ action: 'list', appName: APP_NAME });
+      assert.equal(listBefore.status, 200);
+      assert.equal(listBefore.body.count, 0);
+
+      // 2) Ban by username scoped to appName
+      const banRes = await postAdmin({
+        action: 'ban',
+        username: 'legit_player',
+        appName: APP_NAME,
+        reason: 'Ed25519 admin ban test',
+      });
+      assert.equal(banRes.status, 200);
+      assert.equal(String(banRes.body.ban.applicationId), String(APP_ID));
+      assert.equal(banRes.body.ban.deviceId, 'dev_clean_1234567890');
+
+      const listAfterBan = await postAdmin({ action: 'list', appName: APP_NAME });
+      assert.equal(listAfterBan.body.count, 1);
+
+      // 3) Unban scoped to appName leaves OTHER_APP_ID ban intact
+      const unbanRes = await postAdmin({
+        action: 'unban',
+        deviceId: 'dev_clean_1234567890',
+        appName: APP_NAME,
+      });
+      assert.equal(unbanRes.status, 200);
+      assert.equal(unbanRes.body.removedCount, 1);
+      assert.equal(adminBanStore.length, 1);
+      assert.equal(String(adminBanStore[0].applicationId), String(OTHER_APP_ID));
+    } finally {
+      AppUser.findOne = origAppUserFindOne;
+      DeviceBan.find = origDevBanFind;
+      DeviceBan.findOneAndUpdate = origDevBanUpsert;
+      DeviceBan.deleteMany = origDevBanDeleteMany;
+      Session.deleteMany = origSessionDeleteMany;
+      AuditLog.create = origAuditCreate;
+      server.close();
+    }
   });
 });
