@@ -6,11 +6,13 @@
 const express = require('express');
 const crypto = require('crypto');
 const AppUser = require('../models/AppUser');
+const Application = require('../models/Application');
+const DeviceBan = require('../models/DeviceBan');
 const License = require('../models/License');
 const AuditLog = require('../models/AuditLog');
 const RuntimeValues = require('../models/RuntimeValues');
 const { getRedisClient } = require('../config/redis');
-const { verifyClientRequest } = require('../middleware/clientAuth');
+const { verifyClientRequest, signResponse } = require('../middleware/clientAuth');
 const { requireSession } = require('../middleware/sessionValidator');
 const { checkDeviceBan } = require('../middleware/deviceBan');
 const { checkMaintenance } = require('../middleware/maintenanceMode');
@@ -31,6 +33,288 @@ const router = express.Router();
 
 // Global middleware for all client routes (checkDeviceBan runs after verifyClientRequest once payload is decrypted)
 router.use(checkMaintenance);
+
+// ─── POST /api/client/s2s-verify (Server-to-Server Live Session Gate) ────────
+// Mounted before clientApiRateLimiter so Cloudflare Worker S2S checks never hit
+// the per-IP client limiter or generate ip_mismatch AuditLog noise.
+const S2S_TIMESTAMP_TOLERANCE_MS = 60_000;
+const S2S_HEARTBEAT_TIMEOUT_MS = 90_000;
+const S2S_APP_CACHE_TTL_SEC = 60;
+const S2S_NONCE_TTL_SEC = 120;
+
+const timingSafeStrEqual = (a, b) => {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || a.length !== b.length) {
+    return false;
+  }
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  } catch {
+    return false;
+  }
+};
+
+router.post('/s2s-verify',
+  endpointLimiter('s2s-verify', 3000, 60_000),
+  asyncHandler(async (req, res) => {
+    const { app_name, owner_id, session_token, hwid, timestamp, nonce } = req.body || {};
+    const providedSig = String(req.headers['x-s2s-sig'] || '').trim().toLowerCase();
+
+    if (
+      typeof app_name !== 'string' || !app_name.trim() ||
+      typeof owner_id !== 'string' || !/^[a-zA-Z0-9]{10,64}$/.test(owner_id.trim()) ||
+      typeof session_token !== 'string' || session_token.trim().length < 16 || session_token.trim().length > 128 ||
+      typeof hwid !== 'string' || hwid.trim().length < 4 || hwid.trim().length > 128 ||
+      typeof nonce !== 'string' || nonce.trim().length < 8 || nonce.trim().length > 128 ||
+      !providedSig || providedSig.length !== 64
+    ) {
+      return res.status(400).json({ success: false, active: false, code: 'BAD_REQUEST', message: 'Invalid S2S verify request.' });
+    }
+
+    const reqTime = parseInt(timestamp, 10);
+    const now = Date.now();
+    if (isNaN(reqTime) || Math.abs(now - reqTime) > S2S_TIMESTAMP_TOLERANCE_MS) {
+      return res.status(401).json({ success: false, active: false, code: 'BAD_TIMESTAMP', message: 'Request timestamp out of tolerance.' });
+    }
+
+    const envS2sSecret = (process.env.S2S_VERIFY_SECRET || '').trim();
+    if (envS2sSecret) {
+      const providedEnvSecret = String(req.headers['x-s2s-secret'] || '').trim();
+      if (!timingSafeStrEqual(providedEnvSecret, envS2sSecret)) {
+        return res.status(401).json({ success: false, active: false, code: 'UNAUTHORIZED', message: 'Unauthorized S2S caller.' });
+      }
+    }
+
+    const cleanApp = app_name.trim();
+    const cleanOwner = owner_id.trim();
+    const cleanToken = session_token.trim();
+    const cleanHwid = hwid.trim();
+    const cleanNonce = nonce.trim();
+
+    const redis = getRedisClient();
+    const appCacheKey = `app:${cleanOwner}:${cleanApp}`;
+    const nonceKey = `s2s_nonce:${cleanOwner}:${cleanNonce}`;
+
+    let appCachedRaw = null;
+    let nonceExists = 0;
+    try {
+      [appCachedRaw, nonceExists] = await Promise.all([
+        redis.get(appCacheKey),
+        redis.exists(nonceKey)
+      ]);
+    } catch (redisErr) {
+      console.error('[s2s-verify] Redis pre-fetch error:', redisErr.message);
+      return res.status(503).json({ success: false, active: false, code: 'TEMP_UNAVAILABLE', message: 'Session store temporarily unavailable.' });
+    }
+
+    if (nonceExists) {
+      return res.status(401).json({ success: false, active: false, code: 'REPLAY', message: 'Nonce already used.' });
+    }
+
+    let application = null;
+    if (appCachedRaw) {
+      try {
+        const parsed = JSON.parse(appCachedRaw);
+        if (parsed && parsed.ownerId === cleanOwner) application = parsed;
+      } catch {}
+    }
+
+    if (!application) {
+      const escaped = cleanApp.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&').replace(/\s+/g, '\\s*');
+      application = await Application.findOne({ ownerId: cleanOwner, name: new RegExp(`^${escaped}$`, 'i') }).lean();
+      if (application) {
+        redis.setEx(appCacheKey, S2S_APP_CACHE_TTL_SEC, JSON.stringify(application)).catch(() => {});
+      }
+    }
+
+    if (!application || !application.appSecret) {
+      return res.status(401).json({ success: false, active: false, code: 'APP_NOT_FOUND', message: 'Application not found.' });
+    }
+
+    const sigInput = `S2S_VERIFY_V1|${cleanApp}|${cleanOwner}|${timestamp}|${cleanNonce}|${cleanToken}|${cleanHwid}`;
+    const expectedSig = crypto.createHmac('sha256', application.appSecret).update(sigInput).digest('hex');
+    if (!timingSafeStrEqual(providedSig, expectedSig)) {
+      return res.status(401).json({ success: false, active: false, code: 'BAD_SIGNATURE', message: 'Invalid S2S signature.' });
+    }
+
+    // Consume nonce after signature verification so unauthenticated callers cannot pollute Redis.
+    redis.setEx(nonceKey, S2S_NONCE_TTL_SEC, '1').catch(() => {});
+
+    const respondSigned = (statusCode, payload) => {
+      res.status(statusCode);
+      return signResponse(res, payload, application.appSecret, cleanNonce);
+    };
+
+    if (application.status !== 'active') {
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'APP_PAUSED',
+        message: application.status === 'paused' ? 'Application is currently paused.' : 'Application is disabled.'
+      });
+    }
+
+    const sessKey = `sess:${cleanToken}`;
+    const session = await redis.hGetAll(sessKey);
+    if (!session || Object.keys(session).length === 0) {
+      return respondSigned(401, {
+        success: false,
+        active: false,
+        code: 'SESSION_NOT_FOUND',
+        message: 'Session expired or logged out.'
+      });
+    }
+
+    if (session.applicationId !== String(application._id)) {
+      return respondSigned(401, {
+        success: false,
+        active: false,
+        code: 'APP_MISMATCH',
+        message: 'Session application mismatch.'
+      });
+    }
+
+    if (session.forceClose === 'true') {
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'FORCE_CLOSED',
+        message: 'Session terminated by administrator.'
+      });
+    }
+
+    const lastHb = parseInt(session.lastHeartbeat || '0', 10);
+    if (!Number.isFinite(lastHb) || (now - lastHb) > S2S_HEARTBEAT_TIMEOUT_MS) {
+      await redis.del(sessKey).catch(() => {});
+      await redis.sRem(`user_sessions:${session.userId}:${session.applicationId}`, cleanToken).catch(() => {});
+      return respondSigned(401, {
+        success: false,
+        active: false,
+        code: 'HEARTBEAT_TIMEOUT',
+        message: 'Session heartbeat expired.'
+      });
+    }
+
+    if (session.hwid && session.hwid.toLowerCase() !== cleanHwid.toLowerCase()) {
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'HWID_MISMATCH',
+        message: 'Hardware ID mismatch.'
+      });
+    }
+
+    const [user, blacklistedLicense] = await Promise.all([
+      AppUser.findById(session.userId)
+        .select('username banned banMessage paused expiryDate hwid hwidAffected deviceId deviceSignals')
+        .lean(),
+      License.exists({
+        usedBy: session.userId,
+        applicationId: application._id,
+        blacklisted: true
+      })
+    ]);
+
+    const purgeSession = () => {
+      redis.del(sessKey).catch(() => {});
+      redis.sRem(`user_sessions:${session.userId}:${session.applicationId}`, cleanToken).catch(() => {});
+    };
+
+    if (!user) {
+      purgeSession();
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'USER_DELETED',
+        message: 'Account has been deleted.'
+      });
+    }
+
+    if (user.banned) {
+      purgeSession();
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'USER_BANNED',
+        message: user.banMessage || 'Your account has been permanently banned.'
+      });
+    }
+
+    if (user.paused) {
+      purgeSession();
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'USER_PAUSED',
+        message: 'Your subscription is currently paused.'
+      });
+    }
+
+    if (user.expiryDate && new Date(user.expiryDate).getTime() < now) {
+      purgeSession();
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'EXPIRED',
+        message: 'Your subscription has expired.'
+      });
+    }
+
+    if (blacklistedLicense) {
+      purgeSession();
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'LICENSE_REVOKED',
+        message: 'Your license has been permanently revoked.'
+      });
+    }
+
+    if (application.hwidLock && user.hwidAffected && user.hwid && user.hwid.toLowerCase() !== cleanHwid.toLowerCase()) {
+      purgeSession();
+      return respondSigned(403, {
+        success: false,
+        active: false,
+        code: 'HWID_MISMATCH',
+        message: 'Hardware ID mismatch.'
+      });
+    }
+
+    // Check permanent device ban against the user's bound device anchors (if any).
+    const devClauses = [];
+    if (user.deviceId) devClauses.push({ deviceId: String(user.deviceId).trim().toLowerCase() });
+    if (Array.isArray(user.deviceSignals) && user.deviceSignals.length > 0) {
+      const cleanSigs = user.deviceSignals
+        .map((s) => (typeof s === 'string' ? s.trim().toLowerCase() : ''))
+        .filter((s) => s.length >= 10)
+        .slice(0, 12);
+      if (cleanSigs.length > 0) devClauses.push({ signals: { $in: cleanSigs } });
+    }
+    if (devClauses.length > 0) {
+      const bannedDev = await DeviceBan.exists({ $or: devClauses });
+      if (bannedDev) {
+        purgeSession();
+        return respondSigned(403, {
+          success: false,
+          active: false,
+          code: 'DEVICE_BANNED',
+          message: 'This device has been permanently banned.'
+        });
+      }
+    }
+
+    return respondSigned(200, {
+      success: true,
+      active: true,
+      app_name: application.name,
+      owner_id: application.ownerId,
+      username: user.username,
+      hwid: session.hwid || user.hwid || cleanHwid,
+      expiryDate: user.expiryDate || null,
+      checkedAt: now
+    });
+  })
+);
+
 router.use(clientApiRateLimiter);
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

@@ -50,9 +50,9 @@ const globalRateLimiter = rateLimit({
   legacyHeaders: false,
   keyGenerator: (req) => getClientIp(req),
   skip: (req) => {
-    // Skip rate limiting for Google OAuth endpoints to avoid blocking callback redirects
+    // Skip rate limiting for Google OAuth callbacks and authenticated S2S verification (which has its own limiter).
     const path = req.path || req.originalUrl || '';
-    return path.includes('/auth/google') || path.includes('/callback');
+    return path.includes('/auth/google') || path.includes('/callback') || path.includes('/s2s-verify');
   }
 });
 

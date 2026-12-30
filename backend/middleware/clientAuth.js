@@ -336,4 +336,4 @@ const verifyClientRequest = async (req, res, next) => {
   }
 };
 
-module.exports = { verifyClientRequest };
+module.exports = { verifyClientRequest, signResponse };
