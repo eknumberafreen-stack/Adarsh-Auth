@@ -13,6 +13,8 @@ const AuditLog = require('../models/AuditLog');
 const { getRedisClient } = require('../config/redis');
 
 const DEVICE_BAN_CACHE_TTL_SEC = 300;
+const AUTO_BAN_FAIL_THRESHOLD = 5;
+const AUTO_BAN_FAIL_WINDOW_SEC = 24 * 60 * 60;
 const MAX_SIGNALS = 12;
 
 const getSafeRedis = () => {
@@ -40,6 +42,8 @@ const normalizeDeviceSignals = (raw) => {
     if (typeof item !== 'string') continue;
     const clean = item.trim().toLowerCase();
     if (clean.length < 10 || clean.length > 160) continue;
+    // Never store/match non-unique CPU model strings as standalone ban signals.
+    if (clean.startsWith('cpu:')) continue;
     if (seen.has(clean)) continue;
     seen.add(clean);
     out.push(clean);
@@ -193,10 +197,102 @@ const clearDeviceBanCache = async (redis, banDocs) => {
   }
 };
 
+const failKeysFor = (deviceId, signals = []) => {
+  const keys = [];
+  if (deviceId) keys.push(`devfail:id:${deviceId}`);
+  for (const sig of signals) {
+    keys.push(`devfail:sig:${sig}`);
+  }
+  return keys;
+};
+
+const clearFailedLoginDeviceCounter = async ({
+  deviceId,
+  signals = [],
+  redis = getSafeRedis(),
+}) => {
+  const cleanId = normalizeDeviceId(deviceId);
+  const cleanSignals = normalizeDeviceSignals(signals);
+  const keys = failKeysFor(cleanId, cleanSignals);
+  if (!redis || keys.length === 0) return;
+  await Promise.all(keys.map((k) => redis.del(k).catch(() => {})));
+};
+
+const recordFailedLoginAndMaybeBanDevice = async ({
+  deviceId,
+  signals = [],
+  username = null,
+  reason = 'failed_login',
+  applicationId = null,
+  ip = null,
+  redis = getSafeRedis(),
+}) => {
+  const cleanId = normalizeDeviceId(deviceId);
+  const cleanSignals = normalizeDeviceSignals(signals);
+  if (!cleanId && cleanSignals.length === 0) {
+    return { count: 0, autoBanned: false, ban: null };
+  }
+
+  const keys = failKeysFor(cleanId, cleanSignals);
+  let maxCount = 0;
+
+  if (redis && keys.length > 0 && typeof redis.incr === 'function') {
+    try {
+      const counts = await Promise.all(
+        keys.map(async (k) => {
+          const next = Number(await redis.incr(k));
+          if (next === 1 && typeof redis.expire === 'function') {
+            await redis.expire(k, AUTO_BAN_FAIL_WINDOW_SEC).catch(() => {});
+          }
+          return next;
+        })
+      );
+      maxCount = Math.max(0, ...counts);
+    } catch (err) {
+      console.error('[deviceBan] Failed login counter error:', err.message);
+    }
+  }
+
+  if (maxCount >= AUTO_BAN_FAIL_THRESHOLD) {
+    const masterId = cleanId || cleanSignals[0];
+    const banReason = `Auto-banned: ${maxCount} failed login attempts (${reason})`;
+    const ban = await banDeviceRecord({
+      deviceId: masterId,
+      signals: cleanSignals,
+      username: username || null,
+      reason: banReason,
+      bannedBy: 'auto_fail_guard',
+      applicationId,
+      redis,
+    });
+    await clearFailedLoginDeviceCounter({ deviceId: cleanId, signals: cleanSignals, redis });
+    AuditLog.create({
+      applicationId: applicationId || null,
+      action: 'suspicious_activity',
+      ip: ip || null,
+      severity: 'critical',
+      details: {
+        reason: 'auto_device_ban_failed_logins',
+        deviceId: masterId,
+        signalCount: cleanSignals.length,
+        failCount: maxCount,
+        trigger: reason,
+        username: username || null,
+      },
+    }).catch(() => {});
+    return { count: maxCount, autoBanned: true, ban };
+  }
+
+  return { count: maxCount, autoBanned: false, ban: null };
+};
+
 module.exports = {
+  AUTO_BAN_FAIL_THRESHOLD,
   checkDeviceBan,
   banDeviceRecord,
   clearDeviceBanCache,
+  clearFailedLoginDeviceCounter,
+  recordFailedLoginAndMaybeBanDevice,
   normalizeDeviceId,
   normalizeDeviceSignals,
   extractDeviceFromBody,

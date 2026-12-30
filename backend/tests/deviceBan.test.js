@@ -8,6 +8,8 @@ const {
   checkDeviceBan,
   banDeviceRecord,
   clearDeviceBanCache,
+  clearFailedLoginDeviceCounter,
+  recordFailedLoginAndMaybeBanDevice,
   normalizeDeviceId,
   normalizeDeviceSignals,
 } = require('../middleware/deviceBan');
@@ -18,6 +20,12 @@ const makeMockRedis = () => {
     kv,
     async get(k) { return kv.has(k) ? kv.get(k) : null; },
     async setEx(k, _ttl, v) { kv.set(k, String(v)); return 'OK'; },
+    async incr(k) {
+      const next = Number(kv.get(k) || 0) + 1;
+      kv.set(k, String(next));
+      return next;
+    },
+    async expire() { return 1; },
     async del(k) { return kv.delete(k) ? 1 : 0; },
   };
 };
@@ -76,7 +84,7 @@ describe('Device Ban system (survives Windows reset, VPN, new account & new key)
     assert.equal(normalizeDeviceId('  AB12CD34EF56  '), 'ab12cd34ef56');
     assert.equal(normalizeDeviceId('short'), null);
     assert.deepEqual(
-      normalizeDeviceSignals(['MB:111111111111', 'mb:111111111111', 'bad', 'disk:222222222222']),
+      normalizeDeviceSignals(['MB:111111111111', 'mb:111111111111', 'cpu:999999999999', 'bad', 'disk:222222222222']),
       ['mb:111111111111', 'disk:222222222222']
     );
     assert.deepEqual(
@@ -152,6 +160,54 @@ describe('Device Ban system (survives Windows reset, VPN, new account & new key)
         device_signals: [origMb, origDisk],
       });
       assert.equal(r4.nextCalled, true);
+
+      // 5) 5 failed logins auto-ban permanently across anchors (even if Windows reset changes deviceId mid-way),
+      //    and successful login resets the counter cleanly.
+      const testMb = 'mb:5555555555555555';
+      const testDisk = 'disk:6666666666666666';
+      for (let i = 1; i <= 3; i++) {
+        const resFail = await recordFailedLoginAndMaybeBanDevice({
+          deviceId: 'dev_reset_test_11111111',
+          signals: [testMb, testDisk],
+          username: 'brute_user',
+          reason: 'wrong_password',
+          redis,
+        });
+        assert.equal(resFail.autoBanned, false);
+        assert.equal(resFail.count, i);
+      }
+      // Successful login resets counter back to 0
+      await clearFailedLoginDeviceCounter({ deviceId: 'dev_reset_test_11111111', signals: [testMb, testDisk], redis });
+
+      // Now 5 consecutive fails trigger permanent ban (even when deviceId changes after fail #3)
+      for (let i = 1; i <= 4; i++) {
+        const resFail = await recordFailedLoginAndMaybeBanDevice({
+          deviceId: i <= 3 ? 'dev_brute_before_reset' : 'dev_brute_after_reset',
+          signals: [testMb, testDisk],
+          username: 'brute_user',
+          reason: 'wrong_password',
+          redis,
+        });
+        assert.equal(resFail.autoBanned, false);
+        assert.equal(resFail.count, i);
+      }
+      const fifth = await recordFailedLoginAndMaybeBanDevice({
+        deviceId: 'dev_brute_after_reset',
+        signals: [testMb, testDisk],
+        username: 'brute_user',
+        reason: 'wrong_password',
+        redis,
+      });
+      assert.equal(fifth.autoBanned, true);
+      assert.equal(fifth.count, 5);
+
+      const blockedAfter5 = await runMiddleware({
+        device_id: 'brand_new_windows_id_999',
+        device_signals: [testMb, 'disk:0000000000000000'],
+      });
+      assert.equal(blockedAfter5.nextCalled, false);
+      assert.equal(blockedAfter5.status, 403);
+      assert.equal(blockedAfter5.body.deviceBanned, true);
     } finally {
       redisCfg.getRedisClient = origGetRedis;
       DeviceBan.findOne = origFindOne;

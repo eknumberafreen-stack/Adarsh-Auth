@@ -14,7 +14,15 @@ const RuntimeValues = require('../models/RuntimeValues');
 const { getRedisClient } = require('../config/redis');
 const { verifyClientRequest, signResponse } = require('../middleware/clientAuth');
 const { requireSession } = require('../middleware/sessionValidator');
-const { checkDeviceBan } = require('../middleware/deviceBan');
+const {
+  checkDeviceBan,
+  banDeviceRecord,
+  clearDeviceBanCache,
+  clearFailedLoginDeviceCounter,
+  recordFailedLoginAndMaybeBanDevice,
+  normalizeDeviceId,
+  normalizeDeviceSignals,
+} = require('../middleware/deviceBan');
 const { checkMaintenance } = require('../middleware/maintenanceMode');
 const { clientApiRateLimiter, endpointLimiter } = require('../middleware/rateLimiter');
 const { asyncHandler } = require('../middleware/errorHandler');
@@ -56,7 +64,7 @@ const timingSafeStrEqual = (a, b) => {
 router.post('/s2s-verify',
   endpointLimiter('s2s-verify', 3000, 60_000),
   asyncHandler(async (req, res) => {
-    const { app_name, owner_id, session_token, hwid, timestamp, nonce } = req.body || {};
+    const { app_name, owner_id, session_token, hwid, timestamp, nonce, device_id, device_signals } = req.body || {};
     const providedSig = String(req.headers['x-s2s-sig'] || '').trim().toLowerCase();
 
     if (
@@ -279,16 +287,21 @@ router.post('/s2s-verify',
       });
     }
 
-    // Check permanent device ban against the user's bound device anchors (if any).
+    // Check permanent device ban against BOTH the user's stored anchors AND the live request's hardware anchors.
+    const devIdSet = new Set();
+    const userDevId = normalizeDeviceId(user.deviceId);
+    const liveDevId = normalizeDeviceId(device_id);
+    if (userDevId) devIdSet.add(userDevId);
+    if (liveDevId) devIdSet.add(liveDevId);
+
+    const combinedSigs = normalizeDeviceSignals([
+      ...(Array.isArray(user.deviceSignals) ? user.deviceSignals : []),
+      ...normalizeDeviceSignals(device_signals),
+    ]);
+
     const devClauses = [];
-    if (user.deviceId) devClauses.push({ deviceId: String(user.deviceId).trim().toLowerCase() });
-    if (Array.isArray(user.deviceSignals) && user.deviceSignals.length > 0) {
-      const cleanSigs = user.deviceSignals
-        .map((s) => (typeof s === 'string' ? s.trim().toLowerCase() : ''))
-        .filter((s) => s.length >= 10)
-        .slice(0, 12);
-      if (cleanSigs.length > 0) devClauses.push({ signals: { $in: cleanSigs } });
-    }
+    for (const id of devIdSet) devClauses.push({ deviceId: id });
+    if (combinedSigs.length > 0) devClauses.push({ signals: { $in: combinedSigs } });
     if (devClauses.length > 0) {
       const bannedDev = await DeviceBan.exists({ $or: devClauses });
       if (bannedDev) {
@@ -312,6 +325,121 @@ router.post('/s2s-verify',
       expiryDate: user.expiryDate || null,
       checkedAt: now
     });
+  })
+);
+
+// ─── POST /api/client/admin-device-ban (Offline Ed25519 Signed Admin Control) ─
+// Strictly verified with the owner's offline Ed25519 public key (private key exists ONLY on owner PC).
+const ADMIN_ED25519_PUB_B64 = (process.env.ADMIN_DEVICE_BAN_ED25519_PUB_B64 || 'c1RNCF0Y/Vol9hjoBplWZDLsfTFS7fze/H7CPlt8mo4=').trim();
+let cachedAdminEdKey = null;
+const getAdminEd25519Key = () => {
+  if (cachedAdminEdKey) return cachedAdminEdKey;
+  const rawPub = Buffer.from(ADMIN_ED25519_PUB_B64, 'base64');
+  if (rawPub.length !== 32) return null;
+  const spkiPrefix = Buffer.from('302a300506032b6570032100', 'hex');
+  cachedAdminEdKey = crypto.createPublicKey({ key: Buffer.concat([spkiPrefix, rawPub]), format: 'der', type: 'spki' });
+  return cachedAdminEdKey;
+};
+
+router.post('/admin-device-ban',
+  endpointLimiter('admin-device-ban', 120, 60_000),
+  asyncHandler(async (req, res) => {
+    const tsRaw = String(req.headers['x-admin-ts'] || '').trim();
+    const nonce = String(req.headers['x-admin-nonce'] || '').trim();
+    const sigB64 = String(req.headers['x-admin-ed-sig'] || '').trim();
+    const ts = parseInt(tsRaw, 10);
+    const now = Date.now();
+
+    if (!tsRaw || isNaN(ts) || Math.abs(now - ts) > S2S_TIMESTAMP_TOLERANCE_MS || nonce.length < 12 || nonce.length > 128 || !sigB64) {
+      return res.status(401).json({ success: false, message: 'Unauthorized.' });
+    }
+
+    const { action = 'list', deviceId = '', signals = [], username = '', reason = 'Admin device ban' } = req.body || {};
+    const cleanAction = String(action).trim().toLowerCase();
+    const cleanTarget = String(deviceId || '').trim().toLowerCase();
+    const cleanUser = String(username || '').trim();
+
+    const pubKey = getAdminEd25519Key();
+    if (!pubKey) {
+      return res.status(500).json({ success: false, message: 'Admin signing key unavailable.' });
+    }
+
+    const canonical = `ADARSH_DEVBAN_ADMIN_V1|${cleanAction}|${cleanTarget}|${cleanUser}|${tsRaw}|${nonce}`;
+    let sigValid = false;
+    try {
+      const sigBuf = Buffer.from(sigB64, 'base64');
+      sigValid = sigBuf.length === 64 && crypto.verify(null, Buffer.from(canonical, 'utf8'), pubKey, sigBuf);
+    } catch {
+      sigValid = false;
+    }
+    if (!sigValid) {
+      return res.status(401).json({ success: false, message: 'Invalid admin signature.' });
+    }
+
+    const redis = getRedisClient();
+    const nonceKey = `admin_devban_nonce:${nonce}`;
+    try {
+      const seen = await redis.exists(nonceKey);
+      if (seen) {
+        return res.status(401).json({ success: false, message: 'Replay rejected.' });
+      }
+      await redis.setEx(nonceKey, S2S_NONCE_TTL_SEC, '1');
+    } catch {}
+
+    if (cleanAction === 'list') {
+      const bans = await DeviceBan.find({})
+        .sort({ createdAt: -1 })
+        .limit(100)
+        .select('deviceId signals username reason bannedBy createdAt')
+        .lean();
+      return res.json({ success: true, count: bans.length, bans });
+    }
+
+    if (cleanAction === 'ban') {
+      const normId = normalizeDeviceId(cleanTarget);
+      const normSigs = normalizeDeviceSignals(signals);
+      if (!normId && normSigs.length === 0) {
+        return res.status(400).json({ success: false, message: 'Provide deviceId or hardware signals.' });
+      }
+      const record = await banDeviceRecord({
+        deviceId: normId || normSigs[0],
+        signals: normSigs,
+        username: cleanUser || null,
+        reason: String(reason || 'Admin device ban').slice(0, 160),
+        bannedBy: 'owner_cli',
+        redis,
+      });
+      return res.json({ success: true, action: 'ban', ban: record });
+    }
+
+    if (cleanAction === 'unban') {
+      const orClauses = [];
+      const normId = normalizeDeviceId(cleanTarget);
+      if (normId) orClauses.push({ deviceId: normId }, { signals: normId });
+      const normSigs = normalizeDeviceSignals(signals);
+      if (normSigs.length > 0) orClauses.push({ signals: { $in: normSigs } });
+      if (cleanUser) {
+        const esc = cleanUser.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        orClauses.push({ username: new RegExp(`^${esc}$`, 'i') });
+      }
+      if (orClauses.length === 0) {
+        return res.status(400).json({ success: false, message: 'Provide deviceId, signal, or username to unban.' });
+      }
+      const matched = await DeviceBan.find({ $or: orClauses }).select('deviceId signals').lean();
+      if (matched.length > 0) {
+        await DeviceBan.deleteMany({ _id: { $in: matched.map((m) => m._id) } });
+        await clearDeviceBanCache(redis, matched);
+        for (const doc of matched) {
+          await clearFailedLoginDeviceCounter({ deviceId: doc.deviceId, signals: doc.signals || [], redis });
+        }
+      }
+      if (normId || normSigs.length > 0) {
+        await clearFailedLoginDeviceCounter({ deviceId: normId, signals: normSigs, redis });
+      }
+      return res.json({ success: true, action: 'unban', removedCount: matched.length });
+    }
+
+    return res.status(400).json({ success: false, message: 'Unsupported action (list|ban|unban).' });
   })
 );
 
@@ -561,6 +689,7 @@ router.post('/register',
 router.post('/login',
   endpointLimiter('login', 60, 60_000),
   verifyClientRequest,
+  checkDeviceBan,
   asyncHandler(async (req, res) => {
     const { username, password, hwid } = req.clientBody;
     const ip = req.clientIp;
@@ -579,6 +708,24 @@ router.post('/login',
         severity: 'warning',
         details: { username, reason: 'not_found' }
       });
+      const devFail = await recordFailedLoginAndMaybeBanDevice({
+        deviceId: req.deviceId,
+        signals: req.deviceSignals,
+        username,
+        reason: 'invalid_username',
+        applicationId: req.application._id,
+        ip,
+      });
+      if (devFail.autoBanned) {
+        sendDiscordWebhook(req.application.discordWebhook,
+          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (invalid username)'));
+        return res.status(403).json({
+          success: false,
+          banned: true,
+          deviceBanned: true,
+          message: 'This device has been permanently banned due to repeated failed login attempts.'
+        });
+      }
       return fail(req, res, 401, 'invalidUsername', 'Invalid username');
     }
 
@@ -649,6 +796,24 @@ router.post('/login',
         severity: 'warning',
         details: { reason: 'wrong_password', failCount: user.failedLoginCount }
       }).catch(() => {});
+      const devFail = await recordFailedLoginAndMaybeBanDevice({
+        deviceId: req.deviceId,
+        signals: req.deviceSignals,
+        username,
+        reason: 'wrong_password',
+        applicationId: req.application._id,
+        ip,
+      });
+      if (devFail.autoBanned) {
+        sendDiscordWebhook(req.application.discordWebhook,
+          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (wrong password)'));
+        return res.status(403).json({
+          success: false,
+          banned: true,
+          deviceBanned: true,
+          message: 'This device has been permanently banned due to repeated failed login attempts.'
+        });
+      }
       // Discord webhook — failed login
       sendDiscordWebhook(req.application.discordWebhook,
         loginFailedEmbed(username, ip, req.application.name, 'Wrong password'));
@@ -665,6 +830,24 @@ router.post('/login',
         severity: 'critical',
         details: { expected: user.hwid, received: hwid }
       }).catch(() => {});
+      const devFail = await recordFailedLoginAndMaybeBanDevice({
+        deviceId: req.deviceId,
+        signals: req.deviceSignals,
+        username,
+        reason: 'hwid_mismatch',
+        applicationId: req.application._id,
+        ip,
+      });
+      if (devFail.autoBanned) {
+        sendDiscordWebhook(req.application.discordWebhook,
+          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (HWID mismatch)'));
+        return res.status(403).json({
+          success: false,
+          banned: true,
+          deviceBanned: true,
+          message: 'This device has been permanently banned due to repeated failed login attempts.'
+        });
+      }
       // Discord webhook — HWID mismatch
       sendDiscordWebhook(req.application.discordWebhook,
         hwidMismatchEmbed(username, ip, req.application.name));
@@ -683,6 +866,8 @@ router.post('/login',
     user.lastLogin = new Date();
     user.lastIp = ip;
     user.failedLoginCount = 0;
+
+    clearFailedLoginDeviceCounter({ deviceId: req.deviceId, signals: req.deviceSignals }).catch(() => {});
 
     const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
     const [sessionToken] = await Promise.all([
@@ -749,6 +934,24 @@ router.post('/license',
     });
 
     if (!license) {
+      const devFail = await recordFailedLoginAndMaybeBanDevice({
+        deviceId: req.deviceId,
+        signals: req.deviceSignals,
+        username: String(key).slice(0, 16),
+        reason: 'invalid_license',
+        applicationId: req.application._id,
+        ip,
+      });
+      if (devFail.autoBanned) {
+        sendDiscordWebhook(req.application.discordWebhook,
+          bannedEmbed(String(key).slice(0, 16), ip, req.application.name, 'Auto device ban: 5 failed login attempts (invalid license)'));
+        return res.status(403).json({
+          success: false,
+          banned: true,
+          deviceBanned: true,
+          message: 'This device has been permanently banned due to repeated failed login attempts.'
+        });
+      }
       return fail(req, res, 400, 'invalidLicense', 'Invalid License Key.');
     }
 
@@ -782,6 +985,24 @@ router.post('/license',
 
       // HWID check (strict) - Only check if Global App Lock AND User Affected are both enabled
       if (req.application.hwidLock && user.hwidAffected && user.hwid && user.hwid !== hwid) {
+        const devFail = await recordFailedLoginAndMaybeBanDevice({
+          deviceId: req.deviceId,
+          signals: req.deviceSignals,
+          username: user.username,
+          reason: 'hwid_mismatch',
+          applicationId: req.application._id,
+          ip,
+        });
+        if (devFail.autoBanned) {
+          sendDiscordWebhook(req.application.discordWebhook,
+            bannedEmbed(user.username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (HWID mismatch)'));
+          return res.status(403).json({
+            success: false,
+            banned: true,
+            deviceBanned: true,
+            message: 'This device has been permanently banned due to repeated failed login attempts.'
+          });
+        }
         sendDiscordWebhook(req.application.discordWebhook,
           hwidMismatchEmbed(user.username, ip, req.application.name));
         return fail(req, res, 403, 'hwidMismatch', 'Hardware ID mismatch');
@@ -795,6 +1016,7 @@ router.post('/license',
       user.trackIp(ip);
       user.lastLogin = new Date();
       user.lastIp = ip;
+      clearFailedLoginDeviceCounter({ deviceId: req.deviceId, signals: req.deviceSignals }).catch(() => {});
 
       const enforceSingleSession = req.application.hwidLock && user.hwidAffected;
       const [sessionToken] = await Promise.all([
