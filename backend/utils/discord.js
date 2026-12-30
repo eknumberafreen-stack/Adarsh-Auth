@@ -131,7 +131,7 @@ const loginFailedEmbed = (username, ip, appName, reason) => ({
   footer: { text: 'AdarshAuth • Failed Login' },
 });
 
-const bannedEmbed = (username, ip, appName, reason) => ({
+const bannedEmbed = (username, ip, appName, reason, deviceId = null) => ({
   title: '🔨 Banned User Attempt',
   color: 0xFEE75C, // yellow
   fields: [
@@ -139,6 +139,7 @@ const bannedEmbed = (username, ip, appName, reason) => ({
     { name: '🏠 App',       value: `\`${appName}\``,  inline: true },
     { name: '🌐 IP',        value: `\`${ip}\``,       inline: true },
     { name: '📝 Reason',    value: `\`${reason || 'Banned'}\``, inline: false },
+    ...(deviceId ? [{ name: '🖥️ Device ID', value: `\`${deviceId}\``, inline: false }] : []),
   ],
   timestamp: new Date().toISOString(),
   footer: { text: 'AdarshAuth • Ban Event' },

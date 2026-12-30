@@ -396,17 +396,36 @@ router.post('/admin-device-ban',
     }
 
     if (cleanAction === 'ban') {
-      const normId = normalizeDeviceId(cleanTarget);
-      const normSigs = normalizeDeviceSignals(signals);
+      let normId = normalizeDeviceId(cleanTarget);
+      let normSigs = normalizeDeviceSignals(signals);
+      let targetUserDoc = null;
+
+      // Support Ban by Username: auto-resolve user's stored hardware anchors (mb:, disk:, mac:, deviceId)
+      if (!normId && normSigs.length === 0 && cleanUser) {
+        const esc = cleanUser.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        targetUserDoc = await AppUser.findOne({ username: new RegExp(`^${esc}$`, 'i') })
+          .select('_id username applicationId deviceId deviceSignals')
+          .lean();
+        if (!targetUserDoc) {
+          return res.status(404).json({ success: false, message: `User '${cleanUser}' not found.` });
+        }
+        normId = normalizeDeviceId(targetUserDoc.deviceId);
+        normSigs = normalizeDeviceSignals(targetUserDoc.deviceSignals || []);
+        if (!normId && normSigs.length === 0) {
+          return res.status(400).json({ success: false, message: `User '${targetUserDoc.username}' has no recorded hardware fingerprint yet.` });
+        }
+      }
+
       if (!normId && normSigs.length === 0) {
-        return res.status(400).json({ success: false, message: 'Provide deviceId or hardware signals.' });
+        return res.status(400).json({ success: false, message: 'Provide deviceId, hardware signals, or username.' });
       }
       const record = await banDeviceRecord({
         deviceId: normId || normSigs[0],
         signals: normSigs,
-        username: cleanUser || null,
+        username: (targetUserDoc?.username || cleanUser) || null,
         reason: String(reason || 'Admin device ban').slice(0, 160),
-        bannedBy: 'owner_cli',
+        bannedBy: null,
+        applicationId: targetUserDoc?.applicationId || null,
         redis,
       });
       return res.json({ success: true, action: 'ban', ban: record });
@@ -718,7 +737,7 @@ router.post('/login',
       });
       if (devFail.autoBanned) {
         sendDiscordWebhook(req.application.discordWebhook,
-          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (invalid username)'));
+          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (invalid username)', req.deviceId));
         return res.status(403).json({
           success: false,
           banned: true,
@@ -806,7 +825,7 @@ router.post('/login',
       });
       if (devFail.autoBanned) {
         sendDiscordWebhook(req.application.discordWebhook,
-          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (wrong password)'));
+          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (wrong password)', req.deviceId));
         return res.status(403).json({
           success: false,
           banned: true,
@@ -840,7 +859,7 @@ router.post('/login',
       });
       if (devFail.autoBanned) {
         sendDiscordWebhook(req.application.discordWebhook,
-          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (HWID mismatch)'));
+          bannedEmbed(username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (HWID mismatch)', req.deviceId));
         return res.status(403).json({
           success: false,
           banned: true,
@@ -944,7 +963,7 @@ router.post('/license',
       });
       if (devFail.autoBanned) {
         sendDiscordWebhook(req.application.discordWebhook,
-          bannedEmbed(String(key).slice(0, 16), ip, req.application.name, 'Auto device ban: 5 failed login attempts (invalid license)'));
+          bannedEmbed(String(key).slice(0, 16), ip, req.application.name, 'Auto device ban: 5 failed login attempts (invalid license)', req.deviceId));
         return res.status(403).json({
           success: false,
           banned: true,
@@ -995,7 +1014,7 @@ router.post('/license',
         });
         if (devFail.autoBanned) {
           sendDiscordWebhook(req.application.discordWebhook,
-            bannedEmbed(user.username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (HWID mismatch)'));
+            bannedEmbed(user.username, ip, req.application.name, 'Auto device ban: 5 failed login attempts (HWID mismatch)', req.deviceId));
           return res.status(403).json({
             success: false,
             banned: true,
