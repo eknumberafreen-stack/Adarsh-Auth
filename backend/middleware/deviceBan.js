@@ -108,7 +108,7 @@ const checkDeviceBan = async (req, res, next) => {
           success: false,
           banned: true,
           deviceBanned: true,
-          message: 'This device has been permanently banned.'
+          message: 'You are not allowed to access this service [ERR: AC-206].'
         });
       }
       if (cachedValues.every((v) => v === 'ok')) {
@@ -148,7 +148,7 @@ const checkDeviceBan = async (req, res, next) => {
         success: false,
         banned: true,
         deviceBanned: true,
-        message: 'This device has been permanently banned.'
+        message: 'You are not allowed to access this service [ERR: AC-206].'
       });
     }
 

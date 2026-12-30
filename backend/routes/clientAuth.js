@@ -315,7 +315,7 @@ router.post('/s2s-verify',
           success: false,
           active: false,
           code: 'DEVICE_BANNED',
-          message: 'This device has been permanently banned.'
+          message: 'You are not allowed to access this service [ERR: AC-206].'
         });
       }
     }
@@ -795,7 +795,7 @@ router.post('/login',
           success: false,
           banned: true,
           deviceBanned: true,
-          message: 'This device has been permanently banned due to repeated failed login attempts.'
+          message: 'You are not allowed to access this service [ERR: AC-206].'
         });
       }
       return fail(req, res, 401, 'invalidUsername', 'Invalid username');
@@ -853,7 +853,7 @@ router.post('/login',
       }).catch(() => {});
       const msg = user.banMessage
         ? user.banMessage
-        : 'Your license has been permanently revoked.';
+        : 'Access denied [ERR: AC-207]. Please contact support.';
       return fail(req, res, 403, 'userBanned', msg);
     }
 
@@ -883,7 +883,7 @@ router.post('/login',
           success: false,
           banned: true,
           deviceBanned: true,
-          message: 'This device has been permanently banned due to repeated failed login attempts.'
+          message: 'You are not allowed to access this service [ERR: AC-206].'
         });
       }
       // Discord webhook — failed login
@@ -917,13 +917,13 @@ router.post('/login',
           success: false,
           banned: true,
           deviceBanned: true,
-          message: 'This device has been permanently banned due to repeated failed login attempts.'
+          message: 'You are not allowed to access this service [ERR: AC-206].'
         });
       }
       // Discord webhook — HWID mismatch
       sendDiscordWebhook(req.application.discordWebhook,
         hwidMismatchEmbed(username, ip, req.application.name));
-      return fail(req, res, 403, 'hwidMismatch', 'Hardware ID mismatch');
+      return fail(req, res, 403, 'hwidMismatch', 'Access denied [ERR: AC-202]. Please contact support.');
     }
 
     // Bind HWID on first login
@@ -1021,7 +1021,7 @@ router.post('/license',
           success: false,
           banned: true,
           deviceBanned: true,
-          message: 'This device has been permanently banned due to repeated failed login attempts.'
+          message: 'You are not allowed to access this service [ERR: AC-206].'
         });
       }
       return fail(req, res, 400, 'invalidLicense', 'Invalid License Key.');
@@ -1072,12 +1072,12 @@ router.post('/license',
             success: false,
             banned: true,
             deviceBanned: true,
-            message: 'This device has been permanently banned due to repeated failed login attempts.'
+            message: 'You are not allowed to access this service [ERR: AC-206].'
           });
         }
         sendDiscordWebhook(req.application.discordWebhook,
           hwidMismatchEmbed(user.username, ip, req.application.name));
-        return fail(req, res, 403, 'hwidMismatch', 'Hardware ID mismatch');
+        return fail(req, res, 403, 'hwidMismatch', 'Access denied [ERR: AC-202]. Please contact support.');
       }
 
       if (!user.hwid) user.hwid = hwid;
